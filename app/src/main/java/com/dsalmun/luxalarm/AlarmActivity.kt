@@ -179,7 +179,7 @@ fun AlarmRingingScreen(
                             colors = gradientColors,
                             startY = 0f,
                             endY = Float.POSITIVE_INFINITY,
-                        )
+                        ),
                 ),
         contentAlignment = Alignment.Center,
     ) {

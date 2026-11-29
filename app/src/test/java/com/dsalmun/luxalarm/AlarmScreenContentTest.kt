@@ -60,7 +60,7 @@ class AlarmScreenContentTest {
                 listOf(
                     uiState(alarm(id = 1, hour = 7, minute = 5)),
                     uiState(alarm(id = 2, hour = 21, minute = 30)),
-                )
+                ),
         )
 
         composeRule.onNodeWithText("07:05").assertIsDisplayed()
@@ -75,7 +75,7 @@ class AlarmScreenContentTest {
                 listOf(
                     uiState(alarm(id = 1, hour = 7, repeatDays = WEEKDAYS)),
                     uiState(alarm(id = 2, hour = 8, repeatDays = EVERY_DAY)),
-                )
+                ),
         )
 
         composeRule.onNodeWithText("Mon, Tue, Wed, Thu, Fri").assertIsDisplayed()
@@ -123,7 +123,7 @@ class AlarmScreenContentTest {
     @Test
     fun anUpcomingRepeatingAlarm_offersSkipNext() {
         setContent(
-            states = listOf(uiState(alarm(id = 1, repeatDays = EVERY_DAY), isUpcoming = true))
+            states = listOf(uiState(alarm(id = 1, repeatDays = EVERY_DAY), isUpcoming = true)),
         )
 
         composeRule.onNodeWithText("Skip next").assertIsDisplayed()
@@ -142,8 +142,8 @@ class AlarmScreenContentTest {
                         alarm(id = 1, hour = hour, minute = minute),
                         isUpcoming = true,
                         nowMillis = now,
-                    )
-                )
+                    ),
+                ),
         )
 
         composeRule.onNodeWithText("Skip next").assertDoesNotExist()
@@ -162,8 +162,8 @@ class AlarmScreenContentTest {
                         alarm(id = 1, hour = hour, minute = minute, repeatDays = EVERY_DAY),
                         isUpcoming = true,
                         nowMillis = now,
-                    )
-                )
+                    ),
+                ),
         )
 
         composeRule.onNodeWithText("Rings in 42 min").assertIsDisplayed()
@@ -173,7 +173,7 @@ class AlarmScreenContentTest {
     @Test
     fun aSkippedAlarm_saysWhenItRingsInsteadAndOffersUndo() {
         setContent(
-            states = listOf(uiState(alarm(id = 1, repeatDays = EVERY_DAY), isSkippingNext = true))
+            states = listOf(uiState(alarm(id = 1, repeatDays = EVERY_DAY), isSkippingNext = true)),
         )
 
         composeRule.onNodeWithText("Skipping", substring = true).assertIsDisplayed()
@@ -192,8 +192,8 @@ class AlarmScreenContentTest {
                         alarm(id = 1, repeatDays = EVERY_DAY),
                         isUpcoming = true,
                         isSkippingNext = true,
-                    )
-                )
+                    ),
+                ),
         )
 
         composeRule.onNodeWithText("Skipping", substring = true).assertIsDisplayed()
@@ -212,7 +212,7 @@ class AlarmScreenContentTest {
     @Test
     fun theSkipAction_reportsTheAlarmToSkip() {
         setContent(
-            states = listOf(uiState(alarm(id = 4, repeatDays = EVERY_DAY), isUpcoming = true))
+            states = listOf(uiState(alarm(id = 4, repeatDays = EVERY_DAY), isUpcoming = true)),
         )
 
         composeRule.onNodeWithText("Skip next").performClick()
@@ -223,7 +223,7 @@ class AlarmScreenContentTest {
     @Test
     fun undo_reportsTheAlarmToUnskip() {
         setContent(
-            states = listOf(uiState(alarm(id = 4, repeatDays = EVERY_DAY), isSkippingNext = true))
+            states = listOf(uiState(alarm(id = 4, repeatDays = EVERY_DAY), isSkippingNext = true)),
         )
 
         composeRule.onNodeWithText("Undo").performClick()
@@ -306,7 +306,7 @@ class AlarmScreenContentTest {
         setContent(
             states =
                 listOf(
-                    uiState(alarm(id = 3, repeatDays = setOf(Calendar.MONDAY, Calendar.WEDNESDAY)))
+                    uiState(alarm(id = 3, repeatDays = setOf(Calendar.MONDAY, Calendar.WEDNESDAY))),
                 ),
             expandedAlarmId = 3,
         )

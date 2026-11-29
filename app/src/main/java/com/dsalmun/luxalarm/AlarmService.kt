@@ -157,7 +157,7 @@ class AlarmService : Service() {
                 }
             if (!alreadyRemembered) {
                 AppContainer.repository.rememberDeviceAlarmVolume(
-                    audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                    audioManager.getStreamVolume(AudioManager.STREAM_ALARM),
                 )
             }
             audioManager.setStreamVolume(AudioManager.STREAM_ALARM, index, 0)

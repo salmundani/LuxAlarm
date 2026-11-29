@@ -135,7 +135,7 @@ class AlarmScreenLayoutTest {
             LuxAlarmTheme(dynamicColor = false) {
                 DeviceConfigurationOverride(
                     DeviceConfigurationOverride.ForcedSize(size) then
-                        DeviceConfigurationOverride.FontScale(fontScale)
+                        DeviceConfigurationOverride.FontScale(fontScale),
                 ) {
                     Content(expandedAlarmId, state)
                 }

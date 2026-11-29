@@ -74,7 +74,7 @@ class MigrationTest {
                 `repeatDays` TEXT NOT NULL
             )
             """
-                .trimIndent()
+                .trimIndent(),
         )
         for (alarm in alarms) {
             val values =
@@ -115,7 +115,7 @@ class MigrationTest {
                 `ringtoneUri` TEXT
             )
             """
-                .trimIndent()
+                .trimIndent(),
         )
         for (alarm in alarms) {
             val values =
@@ -161,7 +161,7 @@ class MigrationTest {
                 `vibrationEnabled` INTEGER NOT NULL
             )
             """
-                .trimIndent()
+                .trimIndent(),
         )
         for (alarm in alarms) {
             val values =
@@ -211,7 +211,7 @@ class MigrationTest {
                 `skippedOccurrenceDay` INTEGER
             )
             """
-                .trimIndent()
+                .trimIndent(),
         )
         for (alarm in alarms) {
             val values =
@@ -281,7 +281,7 @@ class MigrationTest {
             val dao = db.alarmDao()
             runBlocking {
                 dao.insert(
-                    AlarmItem(hour = 8, minute = 15, ringtoneUri = "content://media/ringtone")
+                    AlarmItem(hour = 8, minute = 15, ringtoneUri = "content://media/ringtone"),
                 )
             }
 
@@ -357,7 +357,7 @@ class MigrationTest {
                     isActive = true,
                     repeatDays = "",
                     ringtoneUri = null,
-                )
+                ),
             )
         createV2Database(v2Alarms)
 
@@ -392,7 +392,7 @@ class MigrationTest {
                     isActive = true,
                     repeatDays = "",
                     ringtoneUri = null,
-                )
+                ),
             )
         createV2Database(v2Alarms)
 
@@ -429,7 +429,7 @@ class MigrationTest {
                     ringtoneUri = "content://media/ringtone",
                     volume = 0.5f,
                     vibrationEnabled = true,
-                )
+                ),
             )
         createV3Database(v3Alarms)
 
@@ -461,7 +461,7 @@ class MigrationTest {
                     ringtoneUri = null,
                     volume = null,
                     vibrationEnabled = true,
-                )
+                ),
             )
         createV3Database(v3Alarms)
 
@@ -499,7 +499,7 @@ class MigrationTest {
                     volume = null,
                     vibrationEnabled = true,
                     skippedOccurrenceDay = 19_000L,
-                )
+                ),
             )
         createV4Database(v4Alarms)
 
@@ -534,8 +534,8 @@ class MigrationTest {
                     volume = 0.25f,
                     vibrationEnabled = false,
                     skippedOccurrenceDay = null,
-                )
-            )
+                ),
+            ),
         )
 
         val db = openV3Database()
@@ -563,8 +563,8 @@ class MigrationTest {
                     volume = null,
                     vibrationEnabled = true,
                     skippedOccurrenceDay = null,
-                )
-            )
+                ),
+            ),
         )
 
         val db = openV3Database()

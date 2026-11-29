@@ -96,7 +96,7 @@ class AlarmDaoTest {
                 volume = 0.25f,
                 vibrationEnabled = false,
                 skippedOccurrenceDay = 19_000L,
-            )
+            ),
         )
 
         val stored = dao.getAlarmById(1)!!

@@ -78,7 +78,7 @@ class AlarmActivityTest {
                             ApplicationProvider.getApplicationContext<Context>(),
                             AlarmActivity::class.java,
                         )
-                        .putExtra("alarm_id", ALARM_ID)
+                        .putExtra("alarm_id", ALARM_ID),
                 ),
             activityProvider = { rule ->
                 var activity: AlarmActivity? = null

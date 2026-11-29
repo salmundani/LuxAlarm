@@ -331,7 +331,7 @@ class AlarmViewModelTest {
                 newViewModel.events.collect { collectedEvents.add(it) }
             }
         fakeRepository.emit(
-            listOf(AlarmItem(id = 1, hour = 8, minute = 0, repeatDays = repeatDays))
+            listOf(AlarmItem(id = 1, hour = 8, minute = 0, repeatDays = repeatDays)),
         )
         testDispatcher.scheduler.runCurrent()
 
