@@ -462,7 +462,7 @@ class AlarmRepositoryTest {
         val sign = if (minutes < 0) "-" else "+"
         val magnitude = abs(minutes)
         TimeZone.setDefault(
-            TimeZone.getTimeZone("GMT$sign%02d:%02d".format(magnitude / 60, magnitude % 60))
+            TimeZone.getTimeZone("GMT$sign%02d:%02d".format(magnitude / 60, magnitude % 60)),
         )
     }
 
@@ -497,7 +497,7 @@ class AlarmRepositoryTest {
                     isActive = true,
                     repeatDays = repeatDays,
                     skippedOccurrenceDay = skippedOccurrenceDay,
-                )
+                ),
             )
         }
     }

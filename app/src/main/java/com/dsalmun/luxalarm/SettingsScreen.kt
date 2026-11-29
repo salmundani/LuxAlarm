@@ -178,7 +178,7 @@ internal fun LuxLevelSetting(
                     CardDefaults.cardColors(
                         containerColor =
                             if (meetsThreshold) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                            else MaterialTheme.colorScheme.surfaceContainerHighest,
                     ),
             ) {
                 Row(

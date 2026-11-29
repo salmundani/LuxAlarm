@@ -78,7 +78,7 @@ class AlarmViewModel(private val repository: IAlarmRepository) : ViewModel() {
                     val alarm = findAlarm(alarmId)
                     if (alarm != null) {
                         _events.emit(
-                            Event.ShowAlarmSetMessage(alarm.hour, alarm.minute, alarm.repeatDays)
+                            Event.ShowAlarmSetMessage(alarm.hour, alarm.minute, alarm.repeatDays),
                         )
                     }
                 }
@@ -93,7 +93,7 @@ class AlarmViewModel(private val repository: IAlarmRepository) : ViewModel() {
             if (repository.updateAlarmTime(alarmId, hour, minute)) {
                 val alarm = findAlarm(alarmId)
                 _events.emit(
-                    Event.ShowAlarmSetMessage(hour, minute, alarm?.repeatDays ?: emptySet())
+                    Event.ShowAlarmSetMessage(hour, minute, alarm?.repeatDays ?: emptySet()),
                 )
             } else {
                 _events.emit(Event.ShowPermissionError)

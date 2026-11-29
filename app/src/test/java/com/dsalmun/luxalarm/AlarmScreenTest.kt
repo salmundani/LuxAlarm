@@ -213,7 +213,7 @@ class AlarmScreenTest {
                 minute = minute,
                 repeatDays = EVERY_DAY,
                 skippedOccurrenceDay = localDayOf(next),
-            )
+            ),
         )
         composeRule.onNodeWithText("Skipping", substring = true).assertIsDisplayed()
 
@@ -414,7 +414,7 @@ class AlarmScreenTest {
                 minute = minute,
                 isActive = false,
                 repeatDays = setOf(dayOfWeekTomorrow()),
-            )
+            ),
         )
 
         composeRule.onNodeWithContentDescription("Alarm enabled").performClick()
@@ -433,7 +433,7 @@ class AlarmScreenTest {
                 minute = minute,
                 isActive = false,
                 repeatDays = setOf(dayOfWeekIn(days = 2)),
-            )
+            ),
         )
 
         composeRule.onNodeWithContentDescription("Alarm enabled").performClick()

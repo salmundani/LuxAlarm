@@ -315,7 +315,7 @@ fun DeleteAlarmDialog(alarm: AlarmItem, onConfirm: () -> Unit, onDismiss: () -> 
                     "Delete the %02d:%02d alarm?",
                     alarm.hour,
                     alarm.minute,
-                )
+                ),
             )
         },
         confirmButton = {
@@ -374,7 +374,7 @@ fun AlarmRow(
                             painter =
                                 painterResource(
                                     if (expanded) R.drawable.keyboard_arrow_up_24px
-                                    else R.drawable.keyboard_arrow_down_24px
+                                    else R.drawable.keyboard_arrow_down_24px,
                                 ),
                             contentDescription = if (expanded) "Collapse" else "Expand",
                         )
@@ -536,7 +536,7 @@ fun DaySelector(selectedDays: Set<Int>, onDayClick: (Int) -> Unit) {
                         .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), CircleShape)
                         .background(
                             if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                            else Color.Transparent
+                            else Color.Transparent,
                         )
                         .clickable { onDayClick(day) },
                 contentAlignment = Alignment.Center,

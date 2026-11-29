@@ -147,7 +147,7 @@ class RescheduleReceiverTest {
     /** Dispatched through the framework: `goAsync` needs the pending result it installs. */
     private fun sendBroadcast(action: String) {
         context.sendBroadcast(
-            Intent(context, RescheduleReceiver::class.java).apply { this.action = action }
+            Intent(context, RescheduleReceiver::class.java).apply { this.action = action },
         )
         shadowOf(Looper.getMainLooper()).idle()
     }

@@ -43,7 +43,7 @@ abstract class AlarmDatabase : RoomDatabase() {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("ALTER TABLE alarms ADD COLUMN volume REAL")
                     db.execSQL(
-                        "ALTER TABLE alarms ADD COLUMN vibrationEnabled INTEGER NOT NULL DEFAULT 1"
+                        "ALTER TABLE alarms ADD COLUMN vibrationEnabled INTEGER NOT NULL DEFAULT 1",
                     )
                 }
             }
@@ -77,7 +77,7 @@ abstract class AlarmDatabase : RoomDatabase() {
                             `skippedOccurrenceDay` INTEGER
                         )
                         """
-                            .trimIndent()
+                            .trimIndent(),
                     )
                     db.execSQL(
                         """
@@ -86,7 +86,7 @@ abstract class AlarmDatabase : RoomDatabase() {
                                IFNULL(`volume`, 1.0), `vibrationEnabled`, `skippedOccurrenceDay`
                         FROM `alarms`
                         """
-                            .trimIndent()
+                            .trimIndent(),
                     )
                     db.execSQL("DROP TABLE `alarms`")
                     db.execSQL("ALTER TABLE `alarms_new` RENAME TO `alarms`")

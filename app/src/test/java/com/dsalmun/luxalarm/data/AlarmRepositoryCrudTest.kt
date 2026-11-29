@@ -148,7 +148,7 @@ class AlarmRepositoryCrudTest {
                 isActive = false,
                 repeatDays = EVERY_DAY,
                 skippedOccurrenceDay = 19_000L,
-            )
+            ),
         )
 
         assertTrue(repository.updateAlarmTime(1, hour = 9, minute = 45))
@@ -170,7 +170,7 @@ class AlarmRepositoryCrudTest {
                 isActive = false,
                 repeatDays = EVERY_DAY,
                 skippedOccurrenceDay = 19_000L,
-            )
+            ),
         )
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
 
@@ -210,7 +210,7 @@ class AlarmRepositoryCrudTest {
     @Test
     fun setRepeatDays_replacesTheScheduleAndClearsAnyPendingSkip() = runBlocking {
         dao.insert(
-            alarm(id = 1, repeatDays = setOf(Calendar.MONDAY), skippedOccurrenceDay = 19_000L)
+            alarm(id = 1, repeatDays = setOf(Calendar.MONDAY), skippedOccurrenceDay = 19_000L),
         )
 
         repository.setRepeatDays(1, WEEKDAYS)

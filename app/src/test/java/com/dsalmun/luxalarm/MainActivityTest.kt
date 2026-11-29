@@ -225,6 +225,8 @@ class MainActivityTest {
     private fun nextStartedActivity(): Intent? = shadowOf(application).nextStartedActivity
 
     /** `onCreate` may open more than one settings screen, so match on the action. */
-    private fun startedIntentFor(action: String): Intent? =
-        generateSequence { nextStartedActivity() }.firstOrNull { it.action == action }
+    private fun startedIntentFor(action: String): Intent? = generateSequence {
+        nextStartedActivity()
+    }
+        .firstOrNull { it.action == action }
 }

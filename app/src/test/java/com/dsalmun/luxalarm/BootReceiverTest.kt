@@ -151,7 +151,7 @@ class BootReceiverTest {
     /** Dispatched through the framework: `goAsync` needs the pending result it installs. */
     private fun sendBootBroadcast(action: String) {
         context.sendBroadcast(
-            Intent(context, BootReceiver::class.java).apply { this.action = action }
+            Intent(context, BootReceiver::class.java).apply { this.action = action },
         )
         shadowOf(Looper.getMainLooper()).idle()
     }
