@@ -32,7 +32,7 @@ class AppContainer : Application() {
         lateinit var repository: IAlarmRepository
         lateinit var settingsManager: SettingsManager
 
-        /** Backs the work the broadcast receivers start behind `goAsync()`. */
+        /** Backs the receivers' `goAsync()` work and the alarm list's ringtone-title lookups. */
         @VisibleForTesting var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     }
 

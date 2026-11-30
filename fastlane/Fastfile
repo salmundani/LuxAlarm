@@ -57,6 +57,11 @@ def build_verified_apk
   UI.success("luxalarm.apk is signed with the key F-Droid expects")
 end
 
+# `sh`, not `run`: a long Gradle run should stream its output.
+def unit_tests
+  sh("./gradlew", "testDebugUnitTest", chdir: ROOT)
+end
+
 def create_github_release(tag)
   run("gh", "release", "create", tag, APK, "--title", "Lux Alarm #{tag}", "--notes", "", "--verify-tag")
   UI.success("Created GitHub release #{tag}")
@@ -70,12 +75,15 @@ platform :android do
 
   desc "Clean-build the signed release APK (luxalarm.apk) with build.sh and check its signing key"
   lane :apk do
+    unit_tests
     build_verified_apk
   end
 
   desc "Build and upload the bundle and its changelog to Google Play"
-  desc "Options: track:internal|alpha|beta|production (default production), validate:true to check without publishing"
+  desc "Options: track:internal|alpha|beta|production (default production), validate:true to check without publishing,"
+  desc "skip_tests:true when the unit tests have already run"
   lane :deploy do |options|
+    unit_tests unless options[:skip_tests].to_s == "true"
     build
     upload_to_play_store(
       track: options[:track] || "production",
@@ -110,6 +118,7 @@ platform :android do
     UI.user_error!("#{tag} is not pushed to origin at HEAD") unless remote_tag_commit(tag) == head
     check_github_release_possible(tag)
 
+    unit_tests
     build_verified_apk
 
     if options[:dry_run].to_s == "true"
@@ -156,6 +165,8 @@ platform :android do
     UI.user_error!("Tag #{tag} already exists locally") if local_tag_commit(tag)
     UI.user_error!("Tag #{tag} already exists on origin") if remote_tag_commit(tag)
     check_github_release_possible(tag)
+    # Before anything is bumped or committed, so a red suite leaves nothing to undo.
+    unit_tests
 
     UI.header("Lux Alarm #{version} (versionCode #{code})")
     UI.message("Changelog:\n#{changelog}")
@@ -177,7 +188,7 @@ platform :android do
     begin
       build_verified_apk
       check_github_release_possible(tag)
-      deploy(track: track, validate: true)
+      deploy(track: track, validate: true, skip_tests: true)
     rescue StandardError, Interrupt => e
       UI.error("Undoing the local release commit and tag, nothing was pushed")
       run("git", "tag", "-d", tag)
@@ -205,7 +216,7 @@ platform :android do
       raise e
     end
     begin
-      deploy(track: track)
+      deploy(track: track, skip_tests: true)
     rescue => e
       UI.error("#{tag} is on GitHub but the Play upload failed: fix it and run `fastlane deploy track:#{track}`")
       raise e

@@ -133,7 +133,7 @@ class AlarmRingingScreenTest {
             // dynamicColor defaults to true and would read the host's system palette.
             LuxAlarmTheme(dynamicColor = false) {
                 AlarmRingingScreen(
-                    currentLightLevel = currentLightLevel,
+                    currentLightLevel = { currentLightLevel },
                     requiredLightLevel = requiredLightLevel,
                     onStopAlarm = onStopAlarm,
                 )

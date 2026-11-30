@@ -9,6 +9,9 @@ plugins {
 
 jacoco { toolVersion = libs.versions.jacoco.get() }
 
+// Room writes each schema version here; commit them so migrations can be checked against history.
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.fromTarget("11")

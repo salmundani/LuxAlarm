@@ -260,6 +260,40 @@ class AlarmServiceTest {
         assertTrue(playing.isLooping)
     }
 
+    /** Preparing is asynchronous, so a file that fails to decode surfaces as an error callback. */
+    @Test
+    fun start_whenTheChosenRingtoneFailsWhilePreparing_fallsBackToTheDefault() {
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, CUSTOM_RINGTONE.toUri()),
+            ShadowMediaPlayer.MediaInfo(5_000, -1),
+        )
+        val intent =
+            Intent(context, AlarmService::class.java).putExtra("ringtone_uri", CUSTOM_RINGTONE)
+        controller = Robolectric.buildService(AlarmService::class.java, intent).create()
+        controller!!.startCommand(0, 0)
+        val custom = createdPlayers.single()
+
+        shadowOf(custom).invokeErrorListener(MediaPlayer.MEDIA_ERROR_UNKNOWN, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val playing = createdPlayers.single { it !== custom }
+        assertEquals(defaultUri, shadowOf(playing).sourceUri)
+        assertTrue(playing.isPlaying, "The default has to ring in its place")
+    }
+
+    /** Dismissed before the file was ready: the late "prepared" must not start the sound. */
+    @Test
+    fun stoppingBeforeTheRingtoneIsPrepared_neverStartsIt() {
+        val intent = Intent(context, AlarmService::class.java)
+        controller = Robolectric.buildService(AlarmService::class.java, intent).create()
+        controller!!.startCommand(0, 0)
+
+        stop()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(createdPlayers.none { it.isPlaying })
+    }
+
     @Test
     fun start_withNoRingtoneChosen_playsTheDefaultAlarmSound() {
         start(ringtoneUri = null)
@@ -494,12 +528,15 @@ class AlarmServiceTest {
             }
         controller = Robolectric.buildService(AlarmService::class.java, intent).create()
         controller!!.startCommand(0, 0)
+        // The ringtone is prepared asynchronously; let it finish and start playing.
+        shadowOf(Looper.getMainLooper()).idle()
         return controller!!.get()
     }
 
     private fun restartWithoutAnIntent(): AlarmService {
         controller = Robolectric.buildService(AlarmService::class.java).create()
         controller!!.startCommand(0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
         return controller!!.get()
     }
 

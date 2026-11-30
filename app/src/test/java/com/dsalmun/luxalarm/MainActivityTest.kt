@@ -135,10 +135,18 @@ class MainActivityTest {
 
     /** Without exact alarms the OS may delay an alarm by minutes, which is as good as silence. */
     @Test
-    fun withoutExactAlarmPermission_theSystemSettingIsOpened() {
+    fun withoutExactAlarmPermission_aRationaleLeadsToTheSystemSetting() {
         repository.setShouldSucceed(false)
 
-        create()
+        val activity = create()
+
+        assertEquals(PermissionIssue.EXACT_ALARMS, activity.pendingPrompt)
+        assertNull(
+            startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
+            "Settings only opens once the user has read why",
+        )
+
+        activity.continuePrompt()
 
         val intent =
             assertNotNull(
@@ -146,6 +154,58 @@ class MainActivityTest {
                 "The exact-alarm setting must be opened",
             )
         assertEquals("package:${application.packageName}", intent.data?.toString())
+    }
+
+    @Test
+    fun dismissingARationale_movesOnToTheNextPermission() {
+        repository.setShouldSucceed(false)
+        val activity = create()
+        assertEquals(PermissionIssue.EXACT_ALARMS, activity.pendingPrompt)
+
+        activity.dismissPrompt()
+
+        assertEquals(PermissionIssue.FULL_SCREEN, activity.pendingPrompt)
+        assertNull(startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+    }
+
+    @Test
+    fun aDismissedPermission_staysVisibleAsAnIssue() {
+        repository.setShouldSucceed(false)
+        val activity = create()
+
+        activity.dismissPrompt()
+        activity.dismissPrompt()
+
+        assertNull(activity.pendingPrompt)
+        assertEquals(
+            listOf(PermissionIssue.EXACT_ALARMS, PermissionIssue.FULL_SCREEN),
+            activity.permissionIssues,
+            "The alarm list shows a banner for each",
+        )
+    }
+
+    /** A rotation recreates the activity; it must not walk the user through Settings again. */
+    @Test
+    fun recreating_doesNotAskAgain() {
+        val activity = create()
+        activity.dismissPrompt()
+        controller!!.start().resume()
+        drainStartedActivities()
+
+        controller!!.recreate()
+
+        assertNull(controller!!.get().pendingPrompt)
+        assertNull(nextStartedActivity(), "Nothing may be launched on recreation")
+    }
+
+    @Test
+    fun recreating_keepsTheRationaleOnScreen() {
+        create()
+        controller!!.start().resume()
+
+        controller!!.recreate()
+
+        assertEquals(PermissionIssue.FULL_SCREEN, controller!!.get().pendingPrompt)
     }
 
     @Test
@@ -176,10 +236,11 @@ class MainActivityTest {
         assertEquals(0, repository.scheduleNextAlarmCallCount, "Nothing can be armed yet")
     }
 
-    /** Denied on launch, so `onCreate` sends the user to the setting they return from. */
+    /** Denied on launch, so the rationale sends the user to the setting they return from. */
     private fun openExactAlarmSettings(): MainActivity {
         repository.setShouldSucceed(false)
         val activity = create()
+        activity.continuePrompt()
         assertNotNull(
             startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
             "Precondition: the user was sent to the exact-alarm setting",
@@ -189,8 +250,11 @@ class MainActivityTest {
 
     /** Robolectric reports the permission as unheld, so only the "ask" branch is reachable. */
     @Test
-    fun withoutFullScreenIntentPermission_theSystemSettingIsOpened() {
-        create()
+    fun withoutFullScreenIntentPermission_aRationaleLeadsToTheSystemSetting() {
+        val activity = create()
+        assertEquals(PermissionIssue.FULL_SCREEN, activity.pendingPrompt)
+
+        activity.continuePrompt()
 
         val intent =
             assertNotNull(
@@ -224,7 +288,7 @@ class MainActivityTest {
 
     private fun nextStartedActivity(): Intent? = shadowOf(application).nextStartedActivity
 
-    /** `onCreate` may open more than one settings screen, so match on the action. */
+    /** Several intents may have been started, so match on the action. */
     private fun startedIntentFor(action: String): Intent? = generateSequence {
         nextStartedActivity()
     }

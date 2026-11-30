@@ -1,6 +1,6 @@
 # Privacy Policy for Lux Alarm
 
-_Last updated: October 12, 2026_
+_Last updated: November 30, 2026_
 
 Lux Alarm (package `com.dsalmun.luxalarm`) is a free and open-source alarm clock developed by Daniel Salmun. This policy explains what the app does with your data.
 
@@ -40,7 +40,7 @@ Lux Alarm uses the following Android permissions, all of them solely to make ala
 * `POST_NOTIFICATIONS`, `USE_FULL_SCREEN_INTENT`: show the ringing alarm, including over the lock screen, and upcoming alarm notifications.
 * `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`: keep the alarm sounding until you turn it off.
 * `RECEIVE_BOOT_COMPLETED`: reschedule your alarms after the device restarts.
-* `WAKE_LOCK`, `VIBRATE`, `DISABLE_KEYGUARD`: wake the screen, vibrate, and show the alarm when the device is locked.
+* `WAKE_LOCK`, `VIBRATE`: keep the device awake while the alarm rings, and vibrate.
 
 ## Children's privacy
 

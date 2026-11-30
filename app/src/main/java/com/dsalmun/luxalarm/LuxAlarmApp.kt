@@ -27,7 +27,10 @@ import androidx.compose.runtime.setValue
  * With only a list and a settings pane, a boolean and a [BackHandler] beat a navigation library.
  */
 @Composable
-fun LuxAlarmApp() {
+fun LuxAlarmApp(
+    permissionIssues: List<PermissionIssue> = emptyList(),
+    onFixPermission: (PermissionIssue) -> Unit = {},
+) {
     // Saveable, not remembered: MainActivity declares no configChanges, so a rotation recreates it
     // and would otherwise kick the user out of settings.
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -36,6 +39,10 @@ fun LuxAlarmApp() {
     if (showSettings) {
         SettingsScreen(onBackClick = { showSettings = false })
     } else {
-        AlarmScreen(onSettingsClick = { showSettings = true })
+        AlarmScreen(
+            onSettingsClick = { showSettings = true },
+            permissionIssues = permissionIssues,
+            onFixPermission = onFixPermission,
+        )
     }
 }

@@ -17,47 +17,71 @@
 package com.dsalmun.luxalarm
 
 import android.Manifest
-import android.app.NotificationManager
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
-import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.dsalmun.luxalarm.ui.theme.LuxAlarmTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        const val KEY_PENDING_PROMPT = "pending_permission_prompt"
+        const val KEY_PROMPT_QUEUE = "permission_prompt_queue"
+    }
+
+    @VisibleForTesting
+    internal var permissionIssues by mutableStateOf(emptyList<PermissionIssue>())
+        private set
+
+    @VisibleForTesting
+    internal var pendingPrompt by mutableStateOf<PermissionIssue?>(null)
+        private set
+
+    private val promptQueue = ArrayDeque<PermissionIssue>()
+
     private val requestNotificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted: Boolean
-            ->
-            // TODO: Handle notification permission result
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            refreshPermissionIssues()
+            showNextPrompt()
         }
 
     private val requestExactAlarmPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             onExactAlarmPermissionResult()
+            showNextPrompt()
+        }
+
+    private val settingsLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            refreshPermissionIssues()
+            showNextPrompt()
         }
 
     /** Granting the permission does not re-arm the alarms its revocation cancelled. */
     @VisibleForTesting
     internal fun onExactAlarmPermissionResult() {
+        refreshPermissionIssues()
         if (AppContainer.repository.canScheduleExactAlarms()) {
             lifecycleScope.launch { AppContainer.repository.scheduleNextAlarm() }
-        } else {
-            // TODO: User didn't grant permission. Show a dialog explaining why it's needed
         }
+        // Still denied: the banner on the alarm list says so and offers the setting again.
     }
 
     override fun onResume() {
         super.onResume()
+        refreshPermissionIssues()
         if (AppContainer.repository.isAlarmRinging()) {
             if (AlarmService.isRunning) {
                 val intent =
@@ -73,46 +97,108 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        requestRequiredPermissions()
-
         enableEdgeToEdge()
-        setContent { LuxAlarmTheme { LuxAlarmApp() } }
-    }
+        refreshPermissionIssues()
 
-    private fun requestRequiredPermissions() {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED
-        ) {
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (savedInstanceState == null) {
+            // Not on recreation: a rotation must not walk the user through it all again.
+            promptQueue.addAll(permissionIssues)
+            showNextPrompt()
+        } else {
+            restorePrompts(savedInstanceState)
         }
 
-        if (!AppContainer.repository.canScheduleExactAlarms()) {
-            requestExactAlarmPermission()
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (!nm.canUseFullScreenIntent()) {
-                val intent =
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                        "package:$packageName".toUri(),
+        setContent {
+            LuxAlarmTheme {
+                LuxAlarmApp(permissionIssues = permissionIssues, onFixPermission = ::fixPermission)
+                pendingPrompt?.let { issue ->
+                    PermissionRationaleDialog(
+                        issue = issue,
+                        onContinue = ::continuePrompt,
+                        onDismiss = ::dismissPrompt,
                     )
-                startActivity(intent)
+                }
             }
         }
     }
 
-    private fun requestExactAlarmPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val intent =
-                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                    data = "package:$packageName".toUri()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_PROMPT, pendingPrompt?.name)
+        outState.putStringArrayList(KEY_PROMPT_QUEUE, ArrayList(promptQueue.map { it.name }))
+    }
+
+    private fun restorePrompts(savedInstanceState: Bundle) {
+        savedInstanceState.getStringArrayList(KEY_PROMPT_QUEUE)?.forEach { name ->
+            promptQueue.add(PermissionIssue.valueOf(name))
+        }
+        pendingPrompt =
+            savedInstanceState.getString(KEY_PENDING_PROMPT)?.let { PermissionIssue.valueOf(it) }
+    }
+
+    private fun refreshPermissionIssues() {
+        permissionIssues = currentPermissionIssues(this)
+    }
+
+    // NOTIFICATIONS is only ever an issue on API 33+, where POST_NOTIFICATIONS exists.
+    @SuppressLint("InlinedApi")
+    private fun showNextPrompt() {
+        while (true) {
+            val next = promptQueue.removeFirstOrNull() ?: return
+            if (next !in permissionIssues) continue
+            if (
+                next == PermissionIssue.NOTIFICATIONS &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                // A first ask: the system dialog explains itself. Already denied for good, it
+                // returns at once, and the banner on the alarm list takes over.
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                pendingPrompt = next
+            }
+            return
+        }
+    }
+
+    @VisibleForTesting
+    internal fun continuePrompt() {
+        val issue = pendingPrompt ?: return
+        pendingPrompt = null
+        fixPermission(issue)
+    }
+
+    @VisibleForTesting
+    internal fun dismissPrompt() {
+        pendingPrompt = null
+        showNextPrompt()
+    }
+
+    // NOTIFICATIONS is only ever an issue on API 33+, where POST_NOTIFICATIONS exists.
+    @SuppressLint("InlinedApi")
+    private fun fixPermission(issue: PermissionIssue) {
+        when (issue) {
+            PermissionIssue.NOTIFICATIONS ->
+                if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                    requestNotificationPermissionLauncher.launch(
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    )
+                } else {
+                    // Denied for good: only the system settings can turn notifications back on.
+                    launchSettings(settingsLauncher, issue.settingsIntent(this))
                 }
-            requestExactAlarmPermissionLauncher.launch(intent)
+            PermissionIssue.EXACT_ALARMS ->
+                launchSettings(requestExactAlarmPermissionLauncher, issue.settingsIntent(this))
+            PermissionIssue.FULL_SCREEN ->
+                launchSettings(settingsLauncher, issue.settingsIntent(this))
+        }
+    }
+
+    private fun launchSettings(launcher: ActivityResultLauncher<Intent>, intent: Intent) {
+        try {
+            launcher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("MainActivity", "No activity for ${intent.action}, opening app details", e)
+            launcher.launch(appDetailsSettingsIntent(this))
         }
     }
 }

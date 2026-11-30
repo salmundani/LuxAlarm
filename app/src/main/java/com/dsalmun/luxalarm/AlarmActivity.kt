@@ -21,31 +21,41 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.dsalmun.luxalarm.ui.theme.LuxAlarmTheme
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class AlarmActivity : ComponentActivity(), SensorEventListener {
 
@@ -54,9 +64,15 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
     private var lightSensor: Sensor? = null
     private var currentLightLevel by mutableFloatStateOf(0f)
     private var requiredLightLevel by mutableFloatStateOf(SettingsManager.DEFAULT_LUX_LEVEL)
+    private var now by mutableStateOf(Date())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The background is always a dark gradient, whatever the system theme.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -71,17 +87,26 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         requiredLightLevel = AppContainer.settingsManager.getRequiredLuxLevel()
         setupScreenWake()
         setupLightSensor()
+        tickClockEveryMinute()
 
         setContent {
             LuxAlarmTheme {
                 AlarmRingingScreen(
-                    currentLightLevel = currentLightLevel,
+                    currentLightLevel = { currentLightLevel },
                     requiredLightLevel = requiredLightLevel,
+                    now = now,
                     onStopAlarm = { stopAlarm() },
                 )
             }
         }
         setupFullscreen()
+    }
+
+    /** singleInstance: tapping the notification while this is open delivers its intent here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        alarmId = intent.getIntExtra("alarm_id", alarmId)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
@@ -94,6 +119,17 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
             keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+
+    private fun tickClockEveryMinute() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    now = Date()
+                    delay(60_000L - System.currentTimeMillis() % 60_000L)
+                }
+            }
+        }
+    }
 
     private fun setupLightSensor() {
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -126,14 +162,13 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
+    /** The compat controller also covers API 28-29, which the platform one does not. */
     private fun setupFullscreen() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.decorView.post {
-                window.insetsController?.let { controller ->
-                    controller.hide(WindowInsets.Type.statusBars())
-                    controller.systemBarsBehavior =
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
+        window.decorView.post {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.statusBars())
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         }
     }
@@ -149,64 +184,66 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
     }
 }
 
-@Composable
-fun AlarmRingingScreen(
-    currentLightLevel: Float,
-    requiredLightLevel: Float,
-    onStopAlarm: () -> Unit,
-) {
-    val currentTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
-    val currentDate = remember {
-        SimpleDateFormat("EEEE, MMMM dd", Locale.getDefault()).format(Date())
-    }
-    val greeting = remember { getTimeBasedGreeting() }
-
-    val gradientColors =
+private val AlarmBackground =
+    Brush.verticalGradient(
         listOf(
             Color(0xFF6366F1), // Soft indigo
             Color(0xFF8B5CF6), // Soft purple
             Color(0xFFA855F7), // Light purple
-        )
+        ),
+    )
 
-    val isButtonEnabled = currentLightLevel >= requiredLightLevel
+/** [currentLightLevel] is read lazily: the sensor fires many times a second. */
+@Composable
+fun AlarmRingingScreen(
+    currentLightLevel: () -> Float,
+    requiredLightLevel: Float,
+    onStopAlarm: () -> Unit,
+    now: Date = remember { Date() },
+) {
+    val isButtonEnabled by
+        remember(currentLightLevel, requiredLightLevel) {
+            derivedStateOf { currentLightLevel() >= requiredLightLevel }
+        }
 
-    Box(
-        modifier =
-            Modifier.fillMaxSize()
-                .background(
-                    brush =
-                        Brush.verticalGradient(
-                            colors = gradientColors,
-                            startY = 0f,
-                            endY = Float.POSITIVE_INFINITY,
-                        ),
-                ),
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().background(brush = AlarmBackground),
         contentAlignment = Alignment.Center,
     ) {
+        val compact = maxHeight < COMPACT_HEIGHT
+        // The only control that stops the alarm must never end up under a bar or off screen.
         Column(
+            modifier = Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            TimeDisplay(greeting, currentDate, currentTime)
-            Spacer(modifier = Modifier.height(48.dp))
-            LightSensorIndicator(currentLightLevel, requiredLightLevel, isButtonEnabled)
+            TimeDisplay(now, compact)
+            Spacer(modifier = Modifier.height(if (compact) 16.dp else 48.dp))
+            LightSensorIndicator(currentLightLevel, requiredLightLevel, isButtonEnabled, compact)
             AlarmControlButton(isButtonEnabled, onStopAlarm)
         }
     }
 }
 
+private val COMPACT_HEIGHT = 520.dp
+
 @Composable
-private fun TimeDisplay(greeting: String, currentDate: String, currentTime: String) {
+private fun TimeDisplay(now: Date, compact: Boolean) {
+    val locale = LocalLocale.current.platformLocale
+    val currentTime = remember(now) { SimpleDateFormat("HH:mm", locale).format(now) }
+    val currentDate = remember(now) { SimpleDateFormat("EEEE, MMMM dd", locale).format(now) }
+    val greeting = remember(now) { getTimeBasedGreeting(now) }
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = greeting,
-            fontSize = 32.sp,
+            fontSize = if (compact) 24.sp else 32.sp,
             fontWeight = FontWeight.Light,
             color = Color.White.copy(alpha = 0.9f),
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
 
         Text(
             text = currentDate,
@@ -216,11 +253,11 @@ private fun TimeDisplay(greeting: String, currentDate: String, currentTime: Stri
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(if (compact) 8.dp else 32.dp))
 
         Text(
             text = currentTime,
-            fontSize = 64.sp,
+            fontSize = if (compact) 48.sp else 64.sp,
             fontWeight = FontWeight.Light,
             color = Color.White,
             textAlign = TextAlign.Center,
@@ -230,12 +267,14 @@ private fun TimeDisplay(greeting: String, currentDate: String, currentTime: Stri
 
 @Composable
 private fun LightSensorIndicator(
-    currentLightLevel: Float,
+    currentLightLevel: () -> Float,
     requiredLightLevel: Float,
     isButtonEnabled: Boolean,
+    compact: Boolean,
 ) {
+    val lux by remember(currentLightLevel) { derivedStateOf { currentLightLevel().toInt() } }
     Card(
-        modifier = Modifier.fillMaxWidth(0.8f).padding(bottom = 24.dp),
+        modifier = Modifier.fillMaxWidth(0.8f).padding(bottom = if (compact) 12.dp else 24.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.1f)),
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -251,7 +290,7 @@ private fun LightSensorIndicator(
                 color = Color.White.copy(alpha = 0.7f),
             )
             Text(
-                text = "${currentLightLevel.toInt()} lx",
+                text = "$lux lx",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isButtonEnabled) Color(0xFF10B981) else Color.White,
@@ -309,8 +348,8 @@ private fun AlarmControlButton(isButtonEnabled: Boolean, onStopAlarm: () -> Unit
     }
 }
 
-private fun getTimeBasedGreeting(): String {
-    val calendar = Calendar.getInstance()
+private fun getTimeBasedGreeting(now: Date): String {
+    val calendar = Calendar.getInstance().apply { time = now }
     val hour = calendar[Calendar.HOUR_OF_DAY]
 
     return when (hour) {

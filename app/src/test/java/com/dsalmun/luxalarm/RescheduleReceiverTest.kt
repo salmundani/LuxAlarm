@@ -24,6 +24,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.Before
@@ -82,7 +83,7 @@ class RescheduleReceiverTest {
         assertEquals(1, repository.scheduleNextAlarmCallCount)
     }
 
-    /** The receiver is exported, so the action guard is all that stops a stray broadcast. */
+    /** The action guard still matters: the app itself can send this receiver anything. */
     @Test
     fun anUnrelatedAction_isIgnored() {
         sendBroadcast(Intent.ACTION_SCREEN_ON)
@@ -132,11 +133,12 @@ class RescheduleReceiverTest {
         }
     }
 
+    /** System broadcasts reach non-exported receivers; other apps never need to. */
     @Test
-    fun theReceiverIsExported() {
+    fun theReceiverIsNotExported() {
         val resolved = assertNotNull(resolve(Intent.ACTION_TIMEZONE_CHANGED))
 
-        assertTrue(resolved.activityInfo.exported, "System broadcasts need an exported receiver")
+        assertFalse(resolved.activityInfo.exported, "Only the system and this app may reach it")
     }
 
     private fun resolve(action: String): ResolveInfo? =

@@ -35,11 +35,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dsalmun.luxalarm.data.AlarmItem
 import com.dsalmun.luxalarm.data.localDayOf
@@ -59,28 +62,31 @@ import java.time.LocalDate
 import java.util.Calendar
 import kotlin.math.ceil
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 /**
  * The alarm list, wired to its [AlarmViewModel]. [ringtoneNameFor] is a seam: resolving a title
  * goes through [RingtoneManager] and the content resolver, so tests substitute a fixed name.
+ *
+ * UI state is saveable and holds alarm ids, not [AlarmItem]s: the activity can be recreated while
+ * the system ringtone picker is open, and the user's choice must survive that.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmScreen(
     onSettingsClick: () -> Unit = {},
     alarmViewModel: AlarmViewModel = viewModel(factory = AlarmViewModelFactory()),
-    ringtoneNameFor: @Composable (String?) -> String = { uri ->
-        val context = LocalContext.current
-        remember(uri) { getRingtoneDisplayName(context, uri) }
-    },
+    ringtoneNameFor: @Composable (String?) -> String = { uri -> rememberRingtoneDisplayName(uri) },
+    permissionIssues: List<PermissionIssue> = emptyList(),
+    onFixPermission: (PermissionIssue) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val alarmStates by alarmViewModel.alarmUiStates.collectAsState()
-    var showTimePickerDialog by remember { mutableStateOf(false) }
-    var alarmToEdit by remember { mutableStateOf<AlarmItem?>(null) }
-    var expandedAlarmId by remember { mutableStateOf<Int?>(null) }
-    var alarmIdForRingtonePicker by remember { mutableStateOf<Int?>(null) }
-    var alarmToDelete by remember { mutableStateOf<AlarmItem?>(null) }
+    val alarmStates by alarmViewModel.alarmUiStates.collectAsStateWithLifecycle()
+    var showTimePickerDialog by rememberSaveable { mutableStateOf(false) }
+    var editingAlarmId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var expandedAlarmId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var alarmIdForRingtonePicker by rememberSaveable { mutableStateOf<Int?>(null) }
+    var alarmIdToDelete by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val ringtonePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -121,32 +127,22 @@ fun AlarmScreen(
         }
     }
 
-    val timePickerState =
-        remember(alarmToEdit) {
-            val calendar = Calendar.getInstance()
-            val initialHour = alarmToEdit?.hour ?: calendar[Calendar.HOUR_OF_DAY]
-            val initialMinute = alarmToEdit?.minute ?: calendar[Calendar.MINUTE]
-            TimePickerState(
-                initialHour = initialHour,
-                initialMinute = initialMinute,
-                is24Hour = true,
-            )
-        }
-
     AlarmScreenContent(
         alarmStates = alarmStates,
         expandedAlarmId = expandedAlarmId,
         ringtoneNameFor = ringtoneNameFor,
+        permissionIssues = permissionIssues,
+        onFixPermission = onFixPermission,
         onSettingsClick = onSettingsClick,
         onAddClick = {
-            alarmToEdit = null
+            editingAlarmId = null
             showTimePickerDialog = true
         },
         onAlarmClick = { alarm ->
             expandedAlarmId = if (expandedAlarmId == alarm.id) null else alarm.id
         },
         onTimeClick = { alarm ->
-            alarmToEdit = alarm
+            editingAlarmId = alarm.id
             showTimePickerDialog = true
         },
         onToggle = { alarm, isActive -> alarmViewModel.toggleAlarm(alarm.id, isActive) },
@@ -159,7 +155,7 @@ fun AlarmScreen(
         onVibrationToggle = { alarm, enabled ->
             alarmViewModel.setAlarmVibration(alarm.id, enabled)
         },
-        onDeleteClick = { alarm -> alarmToDelete = alarm },
+        onDeleteClick = { alarm -> alarmIdToDelete = alarm.id },
         onRingtoneClick = { alarm ->
             if (alarmIdForRingtonePicker == null) {
                 alarmIdForRingtonePicker = alarm.id
@@ -169,38 +165,54 @@ fun AlarmScreen(
     )
 
     if (showTimePickerDialog) {
-        TimePickerDialog(
-            onConfirm = {
-                if (alarmToEdit != null) {
-                    alarmViewModel.updateAlarmTime(
-                        alarmToEdit!!.id,
-                        timePickerState.hour,
-                        timePickerState.minute,
-                    )
-                } else {
-                    alarmViewModel.addAlarm(timePickerState.hour, timePickerState.minute)
-                }
-                showTimePickerDialog = false
-                alarmToEdit = null
-            },
-            onDismiss = {
-                showTimePickerDialog = false
-                alarmToEdit = null
-            },
-            timePickerState = timePickerState,
-        )
+        val editingId = editingAlarmId
+        val alarmToEdit = editingId?.let { id -> alarmStates.find { it.alarm.id == id }?.alarm }
+        // Right after a restore the list is still loading. Opening now would start the picker at
+        // the current time and overwrite the alarm's own time on "Set".
+        if (editingId == null || alarmToEdit != null) {
+            // Inside the branch so every opening starts fresh instead of at the last picked time.
+            val calendar = remember { Calendar.getInstance() }
+            val timePickerState =
+                rememberTimePickerState(
+                    initialHour = alarmToEdit?.hour ?: calendar[Calendar.HOUR_OF_DAY],
+                    initialMinute = alarmToEdit?.minute ?: calendar[Calendar.MINUTE],
+                    is24Hour = true,
+                )
+            TimePickerDialog(
+                onConfirm = {
+                    if (editingId != null) {
+                        alarmViewModel.updateAlarmTime(
+                            editingId,
+                            timePickerState.hour,
+                            timePickerState.minute,
+                        )
+                    } else {
+                        alarmViewModel.addAlarm(timePickerState.hour, timePickerState.minute)
+                    }
+                    showTimePickerDialog = false
+                    editingAlarmId = null
+                },
+                onDismiss = {
+                    showTimePickerDialog = false
+                    editingAlarmId = null
+                },
+                timePickerState = timePickerState,
+            )
+        }
     }
 
-    alarmToDelete?.let { alarm ->
-        DeleteAlarmDialog(
-            alarm = alarm,
-            onConfirm = {
-                alarmViewModel.deleteAlarm(alarm.id)
-                alarmToDelete = null
-            },
-            onDismiss = { alarmToDelete = null },
-        )
-    }
+    alarmIdToDelete
+        ?.let { id -> alarmStates.find { it.alarm.id == id }?.alarm }
+        ?.let { alarm ->
+            DeleteAlarmDialog(
+                alarm = alarm,
+                onConfirm = {
+                    alarmViewModel.deleteAlarm(alarm.id)
+                    alarmIdToDelete = null
+                },
+                onDismiss = { alarmIdToDelete = null },
+            )
+        }
 }
 
 private fun ringtonePickerIntent(alarm: AlarmItem): Intent {
@@ -234,6 +246,8 @@ fun AlarmScreenContent(
     onVibrationToggle: (AlarmItem, Boolean) -> Unit,
     onDeleteClick: (AlarmItem) -> Unit,
     onRingtoneClick: (AlarmItem) -> Unit,
+    permissionIssues: List<PermissionIssue> = emptyList(),
+    onFixPermission: (PermissionIssue) -> Unit = {},
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -264,29 +278,50 @@ fun AlarmScreenContent(
             )
         },
     ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
         if (alarmStates.isEmpty()) {
-            Box(
-                modifier = Modifier.padding(innerPadding).fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "No alarms set. Tap '+' to add one.",
-                    style = MaterialTheme.typography.bodyLarge,
+            Column(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+                PermissionBanners(
+                    issues = permissionIssues,
+                    onFix = onFixPermission,
+                    modifier = Modifier.padding(16.dp),
                 )
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No alarms set. Tap '+' to add one.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
             }
         } else {
+            // Insets go into contentPadding, not a modifier, so the list scrolls behind the
+            // navigation bar.
             LazyColumn(
-                modifier = Modifier.padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.fillMaxSize().consumeWindowInsets(innerPadding),
+                contentPadding =
+                    PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        bottom = innerPadding.calculateBottomPadding() + FAB_CLEARANCE,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(alarmStates, key = { it.alarm.id }) { state ->
+                if (permissionIssues.isNotEmpty()) {
+                    item(key = "permission-banners", contentType = "permission-banners") {
+                        PermissionBanners(issues = permissionIssues, onFix = onFixPermission)
+                    }
+                }
+                items(alarmStates, key = { it.alarm.id }, contentType = { "alarm" }) { state ->
                     val alarm = state.alarm
                     AlarmRow(
                         state = state,
                         onSkip = { onSkip(alarm) },
                         onCancelSkip = { onCancelSkip(alarm) },
-                        ringtoneDisplayName = ringtoneNameFor(alarm.ringtoneUri),
+                        ringtoneNameFor = ringtoneNameFor,
                         expanded = expandedAlarmId == alarm.id,
                         onToggle = { isActive -> onToggle(alarm, isActive) },
                         onClick = { onAlarmClick(alarm) },
@@ -332,7 +367,8 @@ fun AlarmRow(
     state: AlarmViewModel.AlarmUiState,
     onSkip: () -> Unit,
     onCancelSkip: () -> Unit,
-    ringtoneDisplayName: String,
+    /** Only called while [expanded]: each call is a content-provider query. */
+    ringtoneNameFor: @Composable (String?) -> String,
     expanded: Boolean,
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -454,7 +490,7 @@ fun AlarmRow(
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Text(
-                        text = ringtoneDisplayName,
+                        text = ringtoneNameFor(alarm.ringtoneUri),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable(onClick = onRingtoneClick),
@@ -513,21 +549,21 @@ fun AlarmRow(
     }
 }
 
+private val DAY_SELECTOR_DAYS =
+    listOf(
+        "S" to Calendar.SUNDAY,
+        "M" to Calendar.MONDAY,
+        "T" to Calendar.TUESDAY,
+        "W" to Calendar.WEDNESDAY,
+        "T" to Calendar.THURSDAY,
+        "F" to Calendar.FRIDAY,
+        "S" to Calendar.SATURDAY,
+    )
+
 @Composable
 fun DaySelector(selectedDays: Set<Int>, onDayClick: (Int) -> Unit) {
-    val days =
-        listOf(
-            "S" to Calendar.SUNDAY,
-            "M" to Calendar.MONDAY,
-            "T" to Calendar.TUESDAY,
-            "W" to Calendar.WEDNESDAY,
-            "T" to Calendar.THURSDAY,
-            "F" to Calendar.FRIDAY,
-            "S" to Calendar.SATURDAY,
-        )
-
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-        days.forEach { (label, day) ->
+        DAY_SELECTOR_DAYS.forEach { (label, day) ->
             val isSelected = selectedDays.contains(day)
             Box(
                 modifier =
@@ -626,11 +662,34 @@ private enum class RowAction {
     UNDO,
 }
 
+/** The FAB (56dp) and its margin (16dp), plus the list's usual 16dp, so it never covers a card. */
+private val FAB_CLEARANCE = 88.dp
+
+/** Off the main thread: the lookup is a content-provider query. */
+@Composable
+private fun rememberRingtoneDisplayName(ringtoneUri: String?): String {
+    val context = LocalContext.current
+    val name by
+        produceState(initialValue = "…", ringtoneUri, context) {
+            value =
+                withContext(AppContainer.ioDispatcher) {
+                    getRingtoneDisplayName(context, ringtoneUri)
+                }
+        }
+    return name
+}
+
 private fun getRingtoneDisplayName(context: Context, ringtoneUri: String?): String {
     val uri =
         if (ringtoneUri.isNullOrBlank()) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         else ringtoneUri.toUri()
-    return RingtoneManager.getRingtone(context, uri)?.getTitle(context) ?: "Unknown"
+    val ringtone = RingtoneManager.getRingtone(context, uri) ?: return "Unknown"
+    // Ringtone creates a MediaPlayer on construction; only stop() releases it.
+    return try {
+        ringtone.getTitle(context)
+    } finally {
+        ringtone.stop()
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

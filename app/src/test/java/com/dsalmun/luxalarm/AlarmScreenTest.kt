@@ -33,6 +33,7 @@ import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -341,6 +342,48 @@ class AlarmScreenTest {
         assertEquals(2, picker.launched.size)
     }
 
+    /**
+     * The picker is another activity, so this one can be recreated (rotation, process death) before
+     * the result comes back: the alarm it was opened for must survive that.
+     */
+    @Test
+    fun aPickerResultArrivingAfterRecreation_isStoredAgainstThatAlarm() {
+        val picker = FakeRingtonePicker()
+        val restoration = setRestorableContent(alarm(id = 5), registry = picker)
+        expandTheOnlyRow()
+        composeRule.onNodeWithText(RINGTONE_NAME).performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+        picker.deliver(Activity.RESULT_OK, pickedRingtone(CUSTOM_RINGTONE.toUri()))
+
+        assertEquals(1, repository.setAlarmRingtoneCallCount)
+        assertEquals(5, repository.lastRingtoneAlarmId)
+        assertEquals(CUSTOM_RINGTONE, repository.lastRingtoneUri)
+    }
+
+    @Test
+    fun anEditInProgress_survivesRecreation() {
+        val restoration = setRestorableContent(alarm(id = 5, hour = 7, minute = 5))
+        composeRule.onNodeWithText("07:05").performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Set").performClick()
+
+        assertEquals(1, repository.updateAlarmTimeCallCount)
+        assertEquals(5, repository.lastUpdateAlarmId)
+        assertEquals(0, repository.addAlarmCallCount)
+    }
+
+    @Test
+    fun anExpandedRow_staysExpandedAfterRecreation() {
+        val restoration = setRestorableContent(alarm(id = 5))
+        expandTheOnlyRow()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        composeRule.onNodeWithText(RINGTONE_NAME).assertIsDisplayed()
+    }
+
     /** Drops the naming seam: nothing resolves under Robolectric, so the label degrades. */
     @Test
     fun aRingtoneThatCannotBeResolved_isLabelledUnknown() {
@@ -461,6 +504,10 @@ class AlarmScreenTest {
             LuxAlarmTheme(dynamicColor = false) { AlarmScreen(alarmViewModel = viewModel) }
         }
         expandTheOnlyRow()
+        // The title is resolved on AppContainer.ioDispatcher, which the rule hands to the test.
+        composeRule.waitForIdle()
+        appContainer.scheduler.advanceUntilIdle()
+        composeRule.waitForIdle()
     }
 
     private fun defaultRingtone(): Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -525,6 +572,27 @@ class AlarmScreenTest {
                 }
             }
         }
+    }
+
+    private fun setRestorableContent(
+        vararg alarms: AlarmItem,
+        registry: ActivityResultRegistry = FakeRingtonePicker(),
+    ): StateRestorationTester {
+        repository.setAlarms(alarms.toList())
+        val viewModel = AlarmViewModel(repository)
+        val owner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            LuxAlarmTheme(dynamicColor = false) {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    AlarmScreen(alarmViewModel = viewModel, ringtoneNameFor = { RINGTONE_NAME })
+                }
+            }
+        }
+        return restoration
     }
 
     /** Results are delivered explicitly, making "tapped twice before it opened" reachable. */

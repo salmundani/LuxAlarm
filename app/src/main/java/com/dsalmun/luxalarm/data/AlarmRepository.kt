@@ -21,6 +21,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.core.content.edit
 import com.dsalmun.luxalarm.AlarmReceiver
 import com.dsalmun.luxalarm.MainActivity
@@ -215,10 +216,17 @@ class AlarmRepository(private val alarmDao: AlarmDao, private val context: Conte
                 Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        alarmManager.setAlarmClock(
-            AlarmManager.AlarmClockInfo(minTriggerTime, showIntent),
-            pendingIntent,
-        )
+        try {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(minTriggerTime, showIntent),
+                pendingIntent,
+            )
+        } catch (e: SecurityException) {
+            // API 31-32: SCHEDULE_EXACT_ALARM can be revoked between the check above and this call.
+            Log.w("AlarmRepository", "Exact alarm permission revoked while scheduling", e)
+            cancelUpcomingNotification()
+            return false
+        }
 
         scheduleUpcomingNotification(alarmIds, minTriggerTime, now)
         return true

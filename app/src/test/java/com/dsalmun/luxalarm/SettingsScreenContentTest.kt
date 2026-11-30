@@ -117,7 +117,7 @@ class SettingsScreenContentTest {
             LuxAlarmTheme(dynamicColor = false) {
                 SettingsScreenContent(
                     requiredLuxLevel = requiredLuxLevel,
-                    currentLightLevel = currentLightLevel,
+                    currentLightLevel = { currentLightLevel },
                     onBackClick = { backClicks++ },
                     onLuxLevelChange = { changes += it },
                     onLuxLevelChangeFinished = { finished++ },

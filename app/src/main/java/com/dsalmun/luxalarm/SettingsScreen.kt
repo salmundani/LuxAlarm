@@ -35,13 +35,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
+@Composable fun rememberLightSensorValue(): Float = rememberLightSensorState().value
+
+/** The live reading as [State], so a caller can defer the read to where it is shown. */
 @Composable
-fun rememberLightSensorValue(): Float {
+fun rememberLightSensorState(): State<Float> {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var lightLevel by remember { mutableFloatStateOf(0f) }
+    val lightLevel = remember { mutableFloatStateOf(0f) }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(context, lifecycleOwner) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
 
@@ -49,7 +52,7 @@ fun rememberLightSensorValue(): Float {
             object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     if (event.sensor.type == Sensor.TYPE_LIGHT) {
-                        lightLevel = event.values[0]
+                        lightLevel.floatValue = event.values[0]
                     }
                 }
 
@@ -85,8 +88,8 @@ fun rememberLightSensorValue(): Float {
 @Composable
 fun SettingsScreen(
     onBackClick: () -> Unit,
-    settingsManager: SettingsManager = remember { AppContainer.settingsManager },
-    currentLightLevel: Float = rememberLightSensorValue(),
+    settingsManager: SettingsManager = AppContainer.settingsManager,
+    currentLightLevel: () -> Float = rememberLightSensorState().let { state -> { state.value } },
 ) {
     val requiredLuxLevel by settingsManager.requiredLuxLevel.collectAsState()
     var sliderValue by remember(requiredLuxLevel) { mutableFloatStateOf(requiredLuxLevel) }
@@ -104,7 +107,8 @@ fun SettingsScreen(
 @Composable
 fun SettingsScreenContent(
     requiredLuxLevel: Float,
-    currentLightLevel: Float,
+    /** Read only in [LuxLevelSetting], so a sensor event doesn't recompose the Scaffold. */
+    currentLightLevel: () -> Float,
     onBackClick: () -> Unit,
     onLuxLevelChange: (Float) -> Unit,
     onLuxLevelChangeFinished: () -> Unit,
@@ -147,11 +151,12 @@ fun SettingsScreenContent(
 @Composable
 internal fun LuxLevelSetting(
     currentValue: Float,
-    currentLightLevel: Float,
+    currentLightLevel: () -> Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
 ) {
-    val meetsThreshold = currentLightLevel >= currentValue
+    val lux = currentLightLevel()
+    val meetsThreshold = lux >= currentValue
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -192,7 +197,7 @@ internal fun LuxLevelSetting(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "${currentLightLevel.toInt()} lux",
+                        text = "${lux.toInt()} lux",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color =

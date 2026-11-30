@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark window background before Compose draws, so dark mode doesn't flash light. -->
+    <style name="Theme.LuxAlarm" parent="android:Theme.Material.NoActionBar" />
+</resources>

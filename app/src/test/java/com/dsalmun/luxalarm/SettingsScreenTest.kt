@@ -96,7 +96,7 @@ class SettingsScreenTest {
                 SettingsScreen(
                     onBackClick = {},
                     settingsManager = settingsManager,
-                    currentLightLevel = currentLightLevel,
+                    currentLightLevel = { currentLightLevel },
                 )
             }
         }

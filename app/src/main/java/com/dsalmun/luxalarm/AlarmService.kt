@@ -63,6 +63,8 @@ class AlarmService : Service() {
         const val ACTION_STOP_ALARM = "com.dsalmun.luxalarm.STOP_ALARM"
         internal const val ALARM_CHANNEL_ID = "alarm_channel_id"
         const val ALARM_NOTIFICATION_ID = 1001
+        /** Read from receivers' IO coroutines, so writes on the main thread must be visible. */
+        @Volatile
         var isRunning = false
             @VisibleForTesting internal set
     }
@@ -98,7 +100,7 @@ class AlarmService : Service() {
 
         // Notification, ringtone and vibration are started independently so they also fail
         // independently: whatever survives is all that stands between the user and a missed alarm.
-        independently {
+        independently("show the alarm notification") {
             createNotificationChannel()
             val notification = buildAlarmNotification(alarmId)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -111,18 +113,20 @@ class AlarmService : Service() {
                 startForeground(ALARM_NOTIFICATION_ID, notification)
             }
         }
-        independently { startRingtone(ringtoneUri, volume, audioAttrs) }
+        independently("play the ringtone") { startRingtone(ringtoneUri, volume, audioAttrs) }
         if (vibrationEnabled) {
-            independently { startVibration(audioAttrs) }
+            independently("vibrate") { startVibration(audioAttrs) }
         }
     }
 
     /** Runs one alarm signal, swallowing a failure so the others still get their turn. */
-    private fun independently(startSignal: () -> Unit) {
+    private fun independently(signal: String, startSignal: () -> Unit) {
         try {
             startSignal()
         } catch (e: Exception) {
-            e.printStackTrace()
+            // A failed notification means startForeground was never called, and the system kills
+            // the service a few seconds later: the log is what ties that crash to its cause.
+            Log.e("AlarmService", "Alarm failed to $signal", e)
         }
     }
 
@@ -138,12 +142,9 @@ class AlarmService : Service() {
         overrideAlarmStreamVolume(volume)
         val playerVolume = if (forcedAlarmVolume != null) 1f else volume.coerceIn(0f, 1f)
 
-        val defaultAlarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        val selectedAlarmUri = ringtoneUri?.toUri()
-        mediaPlayer =
-            createPlayerForUri(selectedAlarmUri, audioAttrs, playerVolume)
-                ?: createPlayerForUri(defaultAlarmUri, audioAttrs, playerVolume)
-                ?: throw IllegalStateException("Failed to create MediaPlayer for alarm audio")
+        val defaultAlarmUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val candidates = listOfNotNull(ringtoneUri?.toUri(), defaultAlarmUri).distinct()
+        playFirstWorking(candidates, audioAttrs, playerVolume)
     }
 
     private fun overrideAlarmStreamVolume(volume: Float) {
@@ -231,28 +232,44 @@ class AlarmService : Service() {
         }
     }
 
-    private fun createPlayerForUri(
-        uri: Uri?,
-        audioAttrs: AudioAttributes,
-        volume: Float,
-    ): MediaPlayer? {
-        if (uri == null) return null
-        var player: MediaPlayer? = null
-        return try {
-            MediaPlayer().apply {
-                player = this
-                setDataSource(applicationContext, uri)
-                setAudioAttributes(audioAttrs)
-                setVolume(volume, volume)
-                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-                isLooping = true
-                prepare()
-                start()
+    /**
+     * Falls back down [uris] on any failure, so a missing custom ringtone still leaves the default
+     * ringing. Prepared asynchronously so a slow provider can't stall the alarm screen.
+     */
+    private fun playFirstWorking(uris: List<Uri>, audioAttrs: AudioAttributes, volume: Float) {
+        val uri = uris.firstOrNull()
+        if (uri == null) {
+            Log.e("AlarmService", "No alarm audio could be played")
+            return
+        }
+        val fallbacks = uris.drop(1)
+        val player = MediaPlayer()
+        // Assigned before preparing so stopAlarm() can release a player still preparing.
+        mediaPlayer = player
+        try {
+            player.setDataSource(applicationContext, uri)
+            player.setAudioAttributes(audioAttrs)
+            player.setVolume(volume, volume)
+            player.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+            player.isLooping = true
+            player.setOnPreparedListener { prepared ->
+                if (!alarmStopped && mediaPlayer === prepared) prepared.start()
             }
+            player.setOnErrorListener { failed, what, extra ->
+                Log.w("AlarmService", "Failed to play ringtone URI: $uri ($what, $extra)")
+                if (mediaPlayer === failed) {
+                    failed.release()
+                    mediaPlayer = null
+                    if (!alarmStopped) playFirstWorking(fallbacks, audioAttrs, volume)
+                }
+                true
+            }
+            player.prepareAsync()
         } catch (e: Exception) {
             Log.w("AlarmService", "Failed to play ringtone URI: $uri", e)
-            player?.release()
-            null
+            player.release()
+            mediaPlayer = null
+            playFirstWorking(fallbacks, audioAttrs, volume)
         }
     }
 
@@ -261,11 +278,13 @@ class AlarmService : Service() {
         alarmStopped = true
         isRunning = false
 
-        mediaPlayer?.apply {
-            if (isPlaying) {
-                stop()
+        mediaPlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+            } catch (e: IllegalStateException) {
+                // Still preparing: there is nothing to stop, only to release.
             }
-            release()
+            player.release()
         }
         mediaPlayer = null
 

@@ -39,7 +39,8 @@ class BootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(AppContainer.ioDispatcher).launch {
             try {
-                // The HTC action is unprotected, so a spoofed one must not strand a live alarm.
+                // Neither QUICKBOOT action is protected: a spoofed one must not strand a live
+                // alarm.
                 if (!AlarmService.isRunning) {
                     AppContainer.repository.clearRingingAlarm()
                 }
