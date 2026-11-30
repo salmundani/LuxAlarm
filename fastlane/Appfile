@@ -1,0 +1,2 @@
+json_key_file("fastlane_key.json")
+package_name("com.dsalmun.luxalarm")

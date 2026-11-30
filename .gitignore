@@ -37,3 +37,7 @@ google-services.json
 
 .env
 *.idsig
+
+# fastlane
+fastlane/report.xml
+fastlane/README.md

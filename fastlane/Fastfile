@@ -1,0 +1,214 @@
+require "open3"
+
+default_platform(:android)
+
+ROOT = File.expand_path("..", FastlaneCore::FastlaneFolder.path)
+GRADLE_FILE = File.join(ROOT, "app/build.gradle.kts")
+CHANGELOGS = "fastlane/metadata/android/en-US/changelogs"
+APK = File.join(ROOT, "luxalarm.apk")
+# F-Droid only publishes our APK if it's signed with this key: it must match
+# AllowedAPKSigningKeys in fdroiddata's metadata/com.dsalmun.luxalarm.yml.
+SIGNING_CERT_SHA256 = "326cb2fd81454d4b8c8881e49c69789084948319d4db832fa759b5998e5915a7"
+# Play and F-Droid both cap changelogs at 500 characters.
+CHANGELOG_LIMIT = 500
+
+def app_version
+  gradle = File.read(GRADLE_FILE)
+  { code: gradle[/versionCode = (\d+)/, 1].to_i, name: gradle[/versionName = "([^"]+)"/, 1] }
+end
+
+def run(*command)
+  out, err, status = Open3.capture3(*command, chdir: ROOT)
+  UI.user_error!("`#{command.join(' ')}` failed:\n#{err.strip.empty? ? out.strip : err.strip}") unless status.success?
+  out.strip
+end
+
+def probe(*command)
+  out, err, status = Open3.capture3(*command, chdir: ROOT)
+  [status.success?, out.strip, err.strip]
+end
+
+def local_tag_commit(tag)
+  ok, sha, = probe("git", "rev-parse", "--verify", "--quiet", "refs/tags/#{tag}^{commit}")
+  ok ? sha : nil
+end
+
+# Annotated tags are listed twice, as the tag object and peeled (^{}) as the commit.
+def remote_tag_commit(tag)
+  refs = run("git", "ls-remote", "origin", "refs/tags/#{tag}", "refs/tags/#{tag}^{}")
+         .lines.to_h { |line| line.split("\t").map(&:strip).reverse }
+  refs["refs/tags/#{tag}^{}"] || refs["refs/tags/#{tag}"]
+end
+
+def check_github_release_possible(tag)
+  ok, _, err = probe("gh", "auth", "status")
+  UI.user_error!("gh is not logged in to GitHub:\n#{err}") unless ok
+  ok, _, err = probe("gh", "release", "view", tag)
+  UI.user_error!("GitHub release #{tag} already exists") if ok
+  UI.user_error!("Couldn't check for GitHub release #{tag}:\n#{err}") unless err.include?("release not found")
+end
+
+def build_verified_apk
+  sh("./build.sh", chdir: ROOT)
+  digests = run("apksigner", "verify", "--print-certs", APK).scan(/certificate SHA-256 digest: (\h+)/).flatten
+  unless digests == [SIGNING_CERT_SHA256]
+    UI.user_error!("luxalarm.apk is signed with #{digests.join(', ')}, F-Droid expects #{SIGNING_CERT_SHA256}")
+  end
+  UI.success("luxalarm.apk is signed with the key F-Droid expects")
+end
+
+def create_github_release(tag)
+  run("gh", "release", "create", tag, APK, "--title", "Lux Alarm #{tag}", "--notes", "", "--verify-tag")
+  UI.success("Created GitHub release #{tag}")
+end
+
+platform :android do
+  desc "Build the signed release bundle (luxalarm.aab) with bundle.sh"
+  lane :build do
+    sh("./bundle.sh", chdir: ROOT)
+  end
+
+  desc "Clean-build the signed release APK (luxalarm.apk) with build.sh and check its signing key"
+  lane :apk do
+    build_verified_apk
+  end
+
+  desc "Build and upload the bundle and its changelog to Google Play"
+  desc "Options: track:internal|alpha|beta|production (default production), validate:true to check without publishing"
+  lane :deploy do |options|
+    build
+    upload_to_play_store(
+      track: options[:track] || "production",
+      aab: "luxalarm.aab",
+      skip_upload_apk: true,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      validate_only: options[:validate].to_s == "true"
+    )
+  end
+
+  desc "Upload the store listing, images and screenshots from fastlane/metadata"
+  desc "Options: validate:true to check without publishing"
+  lane :metadata do |options|
+    upload_to_play_store(
+      skip_upload_aab: true,
+      skip_upload_apk: true,
+      skip_upload_changelogs: true,
+      validate_only: options[:validate].to_s == "true"
+    )
+  end
+
+  desc "Create the GitHub release with the APK that F-Droid's reproducible build is verified against"
+  desc "F-Droid wants it built from a clean tree at the tagged commit, so HEAD must be the pushed vX.Y.Z tag"
+  desc "Options: dry_run:true to build and check everything without creating the release"
+  lane :github do |options|
+    tag = "v#{app_version[:name]}"
+    ensure_git_status_clean
+    head = run("git", "rev-parse", "HEAD")
+    UI.user_error!("HEAD is not at #{tag}") unless local_tag_commit(tag) == head
+    UI.user_error!("#{tag} is not pushed to origin at HEAD") unless remote_tag_commit(tag) == head
+    check_github_release_possible(tag)
+
+    build_verified_apk
+
+    if options[:dry_run].to_s == "true"
+      UI.important("Dry run: not creating GitHub release #{tag}")
+    else
+      create_github_release(tag)
+    end
+  end
+
+  desc "Full release: bump the version, add the changelog, commit, tag, push, then publish to GitHub and Google Play"
+  desc "Options: version:X.Y.Z (required), changelog:\"- line\\n- line\" (or write changelogs/<versionCode>.txt first),"
+  desc "track: for Google Play (default production)"
+  desc "The commit and tag stay local until the APK, gh and a Play dry run all succeed, then are pushed together"
+  lane :release do |options|
+    version = options[:version].to_s
+    UI.user_error!("Pass version:X.Y.Z") unless version.match?(/\A\d+\.\d+\.\d+\z/)
+    current = app_version
+    unless Gem::Version.new(version) > Gem::Version.new(current[:name])
+      UI.user_error!("#{version} is not newer than #{current[:name]}")
+    end
+    code = current[:code] + 1
+    tag = "v#{version}"
+    track = options[:track] || "production"
+    changelog_file = "#{CHANGELOGS}/#{code}.txt"
+    changelog_path = File.join(ROOT, changelog_file)
+    changelog_existed = File.exist?(changelog_path)
+
+    if options[:changelog] && changelog_existed
+      UI.user_error!("#{changelog_file} already exists: drop changelog: to use it, or delete the file")
+    end
+    changelog = options[:changelog] ? options[:changelog].to_s.gsub('\n', "\n").strip : (changelog_existed ? File.read(changelog_path).strip : "")
+    UI.user_error!("No changelog: pass changelog:\"...\" or write #{changelog_file}") if changelog.empty?
+    if changelog.length > CHANGELOG_LIMIT
+      UI.user_error!("Changelog is #{changelog.length} characters, the limit is #{CHANGELOG_LIMIT}")
+    end
+
+    ensure_git_branch(branch: "^main$")
+    changes_besides_changelog = run("git", "status", "--porcelain").lines.map(&:strip).reject { |l| l.empty? || l.end_with?(changelog_file) }
+    UI.user_error!("Working tree has changes:\n#{changes_besides_changelog.join("\n")}") unless changes_besides_changelog.empty?
+    run("git", "fetch", "origin")
+    unless run("git", "rev-parse", "HEAD") == run("git", "rev-parse", "origin/main")
+      UI.user_error!("main is not in sync with origin/main")
+    end
+    UI.user_error!("Tag #{tag} already exists locally") if local_tag_commit(tag)
+    UI.user_error!("Tag #{tag} already exists on origin") if remote_tag_commit(tag)
+    check_github_release_possible(tag)
+
+    UI.header("Lux Alarm #{version} (versionCode #{code})")
+    UI.message("Changelog:\n#{changelog}")
+    unless UI.confirm("Release #{tag} to GitHub, F-Droid and Google Play (#{track})?")
+      UI.user_error!("Aborted, nothing was changed")
+    end
+
+    File.write(changelog_path, "#{changelog}\n")
+    gradle = File.read(GRADLE_FILE)
+    File.write(GRADLE_FILE, gradle.sub(/versionCode = \d+/, "versionCode = #{code}")
+                                  .sub(/versionName = "[^"]+"/, "versionName = \"#{version}\""))
+    run("git", "add", "app/build.gradle.kts", changelog_file)
+    run("git", "commit", "-m", "chore: release #{version}")
+    run("git", "tag", tag)
+
+    # Everything that can fail runs before the push, while the release is still local
+    # and easy to undo. F-Droid verifies its build against this APK, so it must be
+    # built from a clean tree at the tag.
+    begin
+      build_verified_apk
+      check_github_release_possible(tag)
+      deploy(track: track, validate: true)
+    rescue StandardError, Interrupt => e
+      UI.error("Undoing the local release commit and tag, nothing was pushed")
+      run("git", "tag", "-d", tag)
+      run("git", "reset", "--hard", "HEAD~1")
+      # A pre-written changelog was committed and so removed by the reset: put it back.
+      File.write(changelog_path, "#{changelog}\n") if changelog_existed
+      raise e
+    end
+
+    begin
+      run("git", "push", "--atomic", "origin", "main", tag)
+    rescue => e
+      UI.error("Pushing failed, so nothing was published. The release commit and #{tag} are still local. Either:")
+      UI.error("  retry `git push --atomic origin main #{tag}`, then run `fastlane github` and `fastlane deploy track:#{track}`")
+      UI.error("  or undo them with `git tag -d #{tag} && git reset --hard HEAD~1`")
+      raise e
+    end
+    UI.success("Pushed main and #{tag}")
+
+    # GitHub first: F-Droid picks the tag up and verifies its build against this APK.
+    begin
+      create_github_release(tag)
+    rescue => e
+      UI.error("#{tag} is pushed but the GitHub release failed: fix it and run `fastlane github`, then `fastlane deploy track:#{track}`")
+      raise e
+    end
+    begin
+      deploy(track: track)
+    rescue => e
+      UI.error("#{tag} is on GitHub but the Play upload failed: fix it and run `fastlane deploy track:#{track}`")
+      raise e
+    end
+  end
+end
