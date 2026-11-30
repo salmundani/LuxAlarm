@@ -1,0 +1,5 @@
+- More reliable alarms: the phone stays awake until the ringtone plays, and a ringtone that fails or stalls falls back to the default sound
+- Tapping the alarm notification now opens the alarm screen
+- Missing permissions are explained in the app before opening Settings, with a reminder on the alarm list
+- The alarm screen fits small screens and keeps its clock up to date
+- Themed app icon support
