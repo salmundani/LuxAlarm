@@ -146,6 +146,11 @@ class AlarmServiceTest {
             notification.fullScreenIntent,
             "The alarm screen must be able to take over a locked device",
         )
+        assertEquals(
+            notification.fullScreenIntent,
+            notification.contentIntent,
+            "Tapping the notification must reopen the alarm screen",
+        )
         assertTrue(
             notification.flags and Notification.FLAG_ONGOING_EVENT != 0,
             "A ringing alarm must not be swipeable",
