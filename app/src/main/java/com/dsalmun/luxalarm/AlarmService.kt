@@ -58,11 +58,17 @@ class AlarmService : Service() {
     private var alarmStopped = false
     private var forcedAlarmVolume: Int? = null
     private var alarmVolumeWatcher: ContentObserver? = null
+    private val prepareDeadlines = Handler(Looper.getMainLooper())
+    private var latestStartId = 0
 
     companion object {
         const val ACTION_STOP_ALARM = "com.dsalmun.luxalarm.STOP_ALARM"
         internal const val ALARM_CHANNEL_ID = "alarm_channel_id"
         const val ALARM_NOTIFICATION_ID = 1001
+
+        /** prepareAsync never times out, and a stalled provider would otherwise never fall back. */
+        @VisibleForTesting internal const val PREPARE_TIMEOUT_MS = 20_000L
+
         /** Read from receivers' IO coroutines, so writes on the main thread must be visible. */
         @Volatile
         var isRunning = false
@@ -73,6 +79,7 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         return when (intent?.action) {
             ACTION_STOP_ALARM -> {
                 stopAlarm()
@@ -95,6 +102,7 @@ class AlarmService : Service() {
         volume: Float,
         vibrationEnabled: Boolean,
     ) {
+        alarmStopped = false
         isRunning = true
         val audioAttrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
 
@@ -113,20 +121,27 @@ class AlarmService : Service() {
                 startForeground(ALARM_NOTIFICATION_ID, notification)
             }
         }
-        independently("play the ringtone") { startRingtone(ringtoneUri, volume, audioAttrs) }
+        independently("play the ringtone", onFailure = AlarmStartWakeLock::release) {
+            startRingtone(ringtoneUri, volume, audioAttrs)
+        }
         if (vibrationEnabled) {
             independently("vibrate") { startVibration(audioAttrs) }
         }
     }
 
     /** Runs one alarm signal, swallowing a failure so the others still get their turn. */
-    private fun independently(signal: String, startSignal: () -> Unit) {
+    private fun independently(
+        signal: String,
+        onFailure: () -> Unit = {},
+        startSignal: () -> Unit,
+    ) {
         try {
             startSignal()
         } catch (e: Exception) {
             // A failed notification means startForeground was never called, and the system kills
             // the service a few seconds later: the log is what ties that crash to its cause.
             Log.e("AlarmService", "Alarm failed to $signal", e)
+            onFailure()
         }
     }
 
@@ -243,10 +258,16 @@ class AlarmService : Service() {
             AlarmStartWakeLock.release()
             return
         }
-        val fallbacks = uris.drop(1)
         val player = MediaPlayer()
         // Assigned before preparing so stopAlarm() can release a player still preparing.
         mediaPlayer = player
+        fun fallBack() {
+            if (mediaPlayer !== player) return
+            prepareDeadlines.removeCallbacksAndMessages(player)
+            player.release()
+            mediaPlayer = null
+            if (!alarmStopped) playFirstWorking(uris.drop(1), audioAttrs, volume)
+        }
         try {
             player.setDataSource(applicationContext, uri)
             player.setAudioAttributes(audioAttrs)
@@ -254,27 +275,30 @@ class AlarmService : Service() {
             player.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
             player.isLooping = true
             player.setOnPreparedListener { prepared ->
+                prepareDeadlines.removeCallbacksAndMessages(prepared)
                 if (!alarmStopped && mediaPlayer === prepared) {
                     prepared.start()
                     AlarmStartWakeLock.release()
                 }
             }
-            player.setOnErrorListener { failed, what, extra ->
+            player.setOnErrorListener { _, what, extra ->
                 Log.w("AlarmService", "Failed to play ringtone URI: $uri ($what, $extra)")
-                if (mediaPlayer === failed) {
-                    failed.release()
-                    mediaPlayer = null
-                    if (!alarmStopped) playFirstWorking(fallbacks, audioAttrs, volume)
-                }
+                fallBack()
                 true
             }
             AlarmStartWakeLock.acquire(this)
+            prepareDeadlines.postDelayed(
+                {
+                    Log.w("AlarmService", "Gave up preparing ringtone URI: $uri")
+                    fallBack()
+                },
+                player,
+                PREPARE_TIMEOUT_MS,
+            )
             player.prepareAsync()
         } catch (e: Exception) {
             Log.w("AlarmService", "Failed to play ringtone URI: $uri", e)
-            player.release()
-            mediaPlayer = null
-            playFirstWorking(fallbacks, audioAttrs, volume)
+            fallBack()
         }
     }
 
@@ -292,6 +316,7 @@ class AlarmService : Service() {
             player.release()
         }
         mediaPlayer = null
+        prepareDeadlines.removeCallbacksAndMessages(null)
 
         vibrator?.cancel()
         vibrator = null
@@ -305,7 +330,7 @@ class AlarmService : Service() {
         AppContainer.repository.clearRingingAlarm()
 
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(latestStartId)
     }
 
     private fun createNotificationChannel() {

@@ -26,8 +26,8 @@ import androidx.annotation.VisibleForTesting
  * device could otherwise suspend in between and leave the alarm silent.
  */
 object AlarmStartWakeLock {
-    /** Only a bound for a hung start: the media player holds its own wake lock once playing. */
-    private const val TIMEOUT_MS = 30_000L
+    /** Only a leak guard: running out mid-start could let the device sleep before it rings. */
+    private const val TIMEOUT_MS = 10 * 60_000L
 
     private var wakeLock: PowerManager.WakeLock? = null
 

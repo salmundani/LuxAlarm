@@ -35,6 +35,7 @@ import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
 import java.io.IOException
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -66,6 +67,8 @@ class AlarmServiceTest {
 
         /** Deliberately never registered with [ShadowMediaPlayer], so preparing it fails. */
         const val BROKEN_RINGTONE = "content://media/internal/audio/media/does-not-exist"
+
+        const val STOP_START_ID = 1
     }
 
     @get:Rule val appContainer = AppContainerTestRule()
@@ -323,6 +326,66 @@ class AlarmServiceTest {
         stop()
 
         assertFalse(AlarmStartWakeLock.isHeld)
+    }
+
+    @Test
+    fun aRingtoneThatNeverFinishesPreparing_isGivenUpForTheDefault() {
+        neverFinishPreparing(CUSTOM_RINGTONE)
+
+        startPreparing(ringtoneUri = CUSTOM_RINGTONE)
+        advanceBy(AlarmService.PREPARE_TIMEOUT_MS)
+
+        val playing = createdPlayers.single { it.isPlaying }
+        assertEquals(defaultUri, shadowOf(playing).sourceUri)
+    }
+
+    /** A timer that ran out mid-start could let the device sleep before anything rings. */
+    @Test
+    fun aSlowStart_keepsTheCpuAwakeUntilEveryRingtoneHasHadItsTurn() {
+        neverFinishPreparing(CUSTOM_RINGTONE)
+        neverFinishPreparing(defaultUri.toString())
+
+        startPreparing(ringtoneUri = CUSTOM_RINGTONE)
+        advanceBy(AlarmService.PREPARE_TIMEOUT_MS)
+        advanceBy(15_000)
+        assertTrue(AlarmStartWakeLock.isHeld, "The default ringtone is still being tried")
+
+        advanceBy(5_000)
+        assertFalse(AlarmStartWakeLock.isHeld, "Nothing is left to try")
+    }
+
+    /** The receiver took the lock; a failure before preparing must not leave it to time out. */
+    @Test
+    @Config(shadows = [ShadowFailingAudioFocusManager::class])
+    fun aRingtoneFailingBeforeItPrepares_releasesTheWakeLock() {
+        AlarmStartWakeLock.acquire(context)
+
+        start(ringtoneUri = CUSTOM_RINGTONE)
+
+        assertFalse(AlarmStartWakeLock.isHeld)
+    }
+
+    /** A new alarm can reach the instance that is still shutting down after the last dismissal. */
+    @Test
+    fun anAlarmStartedRightAfterADismissal_stillRings() {
+        val service = start()
+        stop()
+
+        service.onStartCommand(Intent(context, AlarmService::class.java), 0, 2)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(createdPlayers.last().isPlaying)
+        assertTrue(AlarmService.isRunning)
+    }
+
+    /** A bare stopSelf() also drops a start the system has queued but not yet delivered. */
+    @Test
+    fun stopAction_onlyStopsTheServiceIfNoNewerStartIsQueued() {
+        val service = start()
+
+        stop()
+
+        assertEquals(STOP_START_ID, shadowOf(service).stopSelfId)
     }
 
     /** Dismissed before the file was ready: the late "prepared" must not start the sound. */
@@ -590,12 +653,36 @@ class AlarmServiceTest {
             .onStartCommand(
                 Intent(context, AlarmService::class.java).setAction(AlarmService.ACTION_STOP_ALARM),
                 0,
-                1,
+                STOP_START_ID,
             )
+    }
+
+    private fun startPreparing(ringtoneUri: String) {
+        val intent = Intent(context, AlarmService::class.java).putExtra("ringtone_uri", ringtoneUri)
+        controller = Robolectric.buildService(AlarmService::class.java, intent).create()
+        controller!!.startCommand(0, 0)
+    }
+
+    private fun neverFinishPreparing(uri: String) {
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, uri.toUri()),
+            ShadowMediaPlayer.MediaInfo(5_000, -1),
+        )
+    }
+
+    private fun advanceBy(millis: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
     }
 }
 
 @Implements(AudioManager::class)
 class ShadowUnchangeableAudioManager : ShadowAudioManager() {
     @Implementation override fun setStreamVolume(streamType: Int, index: Int, flags: Int) = Unit
+}
+
+@Implements(AudioManager::class)
+class ShadowFailingAudioFocusManager : ShadowAudioManager() {
+    @Implementation
+    override fun requestAudioFocus(audioFocusRequest: android.media.AudioFocusRequest?): Int =
+        throw IllegalStateException("the audio service is gone")
 }
