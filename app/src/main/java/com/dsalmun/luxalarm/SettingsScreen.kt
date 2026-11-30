@@ -35,8 +35,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-@Composable fun rememberLightSensorValue(): Float = rememberLightSensorState().value
-
 /** The live reading as [State], so a caller can defer the read to where it is shown. */
 @Composable
 fun rememberLightSensorState(): State<Float> {

@@ -32,6 +32,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val vibrationEnabled = intent?.getBooleanExtra("vibration_enabled", true) ?: true
 
         if (AppContainer.repository.setRingingAlarm()) {
+            // Before handing over: the broadcast's own wake lock ends when this returns.
+            AlarmStartWakeLock.acquire(context)
             val serviceIntent =
                 Intent(context, AlarmService::class.java).apply {
                     putExtra("alarm_id", alarmId)

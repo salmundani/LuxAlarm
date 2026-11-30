@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,9 +58,12 @@ class AlarmViewModel(private val repository: IAlarmRepository) : ViewModel() {
     private val _events = MutableSharedFlow<Event>()
     val events = _events.asSharedFlow()
 
-    /** Reads [alarmUiStates] rather than the DAO: the screen subscribes to it, so it is warm. */
-    private fun findAlarm(alarmId: Int): AlarmItem? =
-        alarmUiStates.value.find { it.alarm.id == alarmId }?.alarm
+    /**
+     * From the repository, not [alarmUiStates]: the screen stops collecting that in the background,
+     * so its value can be stale or still empty.
+     */
+    private suspend fun findAlarm(alarmId: Int): AlarmItem? =
+        repository.getAllAlarms().first().find { it.id == alarmId }
 
     fun addAlarm(hour: Int, minute: Int) {
         viewModelScope.launch {

@@ -21,6 +21,7 @@ import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorManager
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.compose.ui.test.assertIsEnabled
@@ -33,6 +34,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
+import com.dsalmun.luxalarm.testing.pinLocalHourTo
+import com.dsalmun.luxalarm.testing.restoreSystemTimeZone
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -204,6 +207,26 @@ class AlarmActivityTest {
         assertEquals(AlarmService.ACTION_STOP_ALARM, stopIntent.action)
         assertEquals(ALARM_ID, stopIntent.getIntExtra("alarm_id", -1), "The launch id round-trips")
         assertTrue(activity.isFinishing, "The screen closes once the alarm is stopped")
+    }
+
+    /** Travelling while the alarm rings must not leave the old zone's time on screen. */
+    @Test
+    fun aTimeZoneChange_updatesTheClockRightAway() {
+        try {
+            pinLocalHourTo(3)
+            composeRule.runOnUiThread { activity.recreate() }
+            composeRule.onNodeWithText("03:", substring = true).assertExists()
+
+            pinLocalHourTo(15)
+            ApplicationProvider.getApplicationContext<Context>()
+                .sendBroadcast(Intent(Intent.ACTION_TIMEZONE_CHANGED))
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("15:", substring = true).assertExists()
+        } finally {
+            restoreSystemTimeZone()
+        }
     }
 
     /** Back is swallowed on purpose: a gesture dismissal would defeat the light requirement. */

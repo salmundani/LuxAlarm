@@ -111,6 +111,7 @@ class AlarmServiceTest {
         // isRunning is static, and only onDestroy -> stopAlarm() resets it before the next test.
         controller?.destroy()
         ShadowMediaPlayer.setCreateListener(null)
+        AlarmStartWakeLock.release()
     }
 
     @Test
@@ -279,6 +280,49 @@ class AlarmServiceTest {
         val playing = createdPlayers.single { it !== custom }
         assertEquals(defaultUri, shadowOf(playing).sourceUri)
         assertTrue(playing.isPlaying, "The default has to ring in its place")
+    }
+
+    /**
+     * Preparing is asynchronous and the player only takes its own wake lock on start(), so without
+     * one of the service's own the CPU may suspend in between and the alarm stays silent.
+     */
+    @Test
+    fun whileTheRingtoneIsPreparing_theCpuIsKeptAwake() {
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, CUSTOM_RINGTONE.toUri()),
+            ShadowMediaPlayer.MediaInfo(5_000, -1),
+        )
+        val intent =
+            Intent(context, AlarmService::class.java).putExtra("ringtone_uri", CUSTOM_RINGTONE)
+        controller = Robolectric.buildService(AlarmService::class.java, intent).create()
+        controller!!.startCommand(0, 0)
+
+        assertTrue(AlarmStartWakeLock.isHeld, "Nothing keeps the CPU awake while preparing")
+    }
+
+    /** Once playing, the player's own wake lock takes over; holding ours would only drain. */
+    @Test
+    fun onceTheRingtonePlays_theServiceLetsGoOfItsWakeLock() {
+        start(ringtoneUri = CUSTOM_RINGTONE)
+
+        assertTrue(createdPlayers.single().isPlaying)
+        assertFalse(AlarmStartWakeLock.isHeld)
+    }
+
+    @Test
+    fun stoppingWhileTheRingtoneIsPreparing_releasesTheWakeLock() {
+        ShadowMediaPlayer.addMediaInfo(
+            DataSource.toDataSource(context, CUSTOM_RINGTONE.toUri()),
+            ShadowMediaPlayer.MediaInfo(5_000, -1),
+        )
+        val intent =
+            Intent(context, AlarmService::class.java).putExtra("ringtone_uri", CUSTOM_RINGTONE)
+        controller = Robolectric.buildService(AlarmService::class.java, intent).create()
+        controller!!.startCommand(0, 0)
+
+        stop()
+
+        assertFalse(AlarmStartWakeLock.isHeld)
     }
 
     /** Dismissed before the file was ready: the late "prepared" must not start the sound. */

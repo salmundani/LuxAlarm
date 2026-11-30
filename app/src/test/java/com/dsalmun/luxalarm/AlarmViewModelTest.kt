@@ -348,6 +348,27 @@ class AlarmViewModelTest {
         stateJob.cancel()
     }
 
+    /** The screen stops collecting in the background, so the cached list can be empty or old. */
+    @Test
+    fun toggleAlarmOn_withNoScreenCollecting_stillEmitsTheToastEvent() = runTest {
+        val newViewModel = AlarmViewModel(fakeRepository)
+        val collectedEvents = mutableListOf<AlarmViewModel.Event>()
+        val eventJob =
+            launch(UnconfinedTestDispatcher(testScheduler)) {
+                newViewModel.events.collect { collectedEvents.add(it) }
+            }
+        fakeRepository.emit(listOf(AlarmItem(id = 1, hour = 8, minute = 0, repeatDays = setOf(2))))
+
+        newViewModel.toggleAlarm(1, true)
+        testDispatcher.scheduler.runCurrent()
+
+        assertEquals(
+            listOf<AlarmViewModel.Event>(AlarmViewModel.Event.ShowAlarmSetMessage(8, 0, setOf(2))),
+            collectedEvents,
+        )
+        eventJob.cancel()
+    }
+
     @Test
     fun toggleAlarmOn_emitsToastEventFromCachedState() = runTest {
         val newViewModel = AlarmViewModel(fakeRepository)

@@ -27,6 +27,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +58,29 @@ class AlarmReceiverTest {
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
+    }
+
+    @After
+    fun tearDown() {
+        AlarmStartWakeLock.release()
+    }
+
+    /** AlarmManager's wake lock ends with the broadcast, before the service has even started. */
+    @Test
+    fun handingTheAlarmToTheService_keepsTheCpuAwakeUntilItRings() {
+        sendAlarmBroadcast(alarmIntent())
+        runAsyncWorkToCompletion()
+
+        assertTrue(AlarmStartWakeLock.isHeld)
+    }
+
+    @Test
+    fun whenAnAlarmIsAlreadyRinging_noWakeLockIsTaken() {
+        repository.setRingingAlarm()
+
+        sendAlarmBroadcast(alarmIntent())
+
+        assertFalse(AlarmStartWakeLock.isHeld)
     }
 
     @Test

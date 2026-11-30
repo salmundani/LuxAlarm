@@ -82,6 +82,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionIssues()
+        val promptGrantedFromSettings = pendingPrompt != null && pendingPrompt !in permissionIssues
+        if (promptGrantedFromSettings) {
+            pendingPrompt = null
+            showNextPrompt()
+        }
         if (AppContainer.repository.isAlarmRinging()) {
             if (AlarmService.isRunning) {
                 val intent =

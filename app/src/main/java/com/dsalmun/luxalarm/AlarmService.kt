@@ -240,6 +240,7 @@ class AlarmService : Service() {
         val uri = uris.firstOrNull()
         if (uri == null) {
             Log.e("AlarmService", "No alarm audio could be played")
+            AlarmStartWakeLock.release()
             return
         }
         val fallbacks = uris.drop(1)
@@ -253,7 +254,10 @@ class AlarmService : Service() {
             player.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
             player.isLooping = true
             player.setOnPreparedListener { prepared ->
-                if (!alarmStopped && mediaPlayer === prepared) prepared.start()
+                if (!alarmStopped && mediaPlayer === prepared) {
+                    prepared.start()
+                    AlarmStartWakeLock.release()
+                }
             }
             player.setOnErrorListener { failed, what, extra ->
                 Log.w("AlarmService", "Failed to play ringtone URI: $uri ($what, $extra)")
@@ -264,6 +268,7 @@ class AlarmService : Service() {
                 }
                 true
             }
+            AlarmStartWakeLock.acquire(this)
             player.prepareAsync()
         } catch (e: Exception) {
             Log.w("AlarmService", "Failed to play ringtone URI: $uri", e)
@@ -290,6 +295,7 @@ class AlarmService : Service() {
 
         vibrator?.cancel()
         vibrator = null
+        AlarmStartWakeLock.release()
 
         restoreAlarmStreamVolume()
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }

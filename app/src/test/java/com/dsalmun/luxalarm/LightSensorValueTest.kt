@@ -166,7 +166,7 @@ class LightSensorValueTest {
 
     private fun setContent() {
         composeRule.setContent {
-            if (composed) Text("lux=${rememberLightSensorValue()}") else Text("gone")
+            if (composed) Text("lux=${rememberLightSensorState().value}") else Text("gone")
         }
     }
 

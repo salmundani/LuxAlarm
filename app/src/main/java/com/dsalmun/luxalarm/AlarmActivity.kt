@@ -16,7 +16,10 @@
  */
 package com.dsalmun.luxalarm
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -45,17 +48,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.dsalmun.luxalarm.ui.theme.LuxAlarmTheme
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 class AlarmActivity : ComponentActivity(), SensorEventListener {
 
@@ -87,7 +86,6 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
         requiredLightLevel = AppContainer.settingsManager.getRequiredLuxLevel()
         setupScreenWake()
         setupLightSensor()
-        tickClockEveryMinute()
 
         setContent {
             LuxAlarmTheme {
@@ -120,15 +118,33 @@ class AlarmActivity : ComponentActivity(), SensorEventListener {
             keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
 
-    private fun tickClockEveryMinute() {
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    now = Date()
-                    delay(60_000L - System.currentTimeMillis() % 60_000L)
-                }
+    private val clockReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                now = Date()
             }
         }
+
+    override fun onStart() {
+        super.onStart()
+        now = Date()
+        val filter =
+            IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+        ContextCompat.registerReceiver(
+            this,
+            clockReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStop() {
+        unregisterReceiver(clockReceiver)
+        super.onStop()
     }
 
     private fun setupLightSensor() {

@@ -184,6 +184,20 @@ class MainActivityTest {
         )
     }
 
+    /** Granted from Settings behind the app's back: asking for it would make no sense. */
+    @Test
+    fun aPermissionGrantedWhileItsRationaleIsOpen_movesOnToTheNext() {
+        repository.setShouldSucceed(false)
+        create()
+        controller!!.start().resume()
+        assertEquals(PermissionIssue.EXACT_ALARMS, controller!!.get().pendingPrompt)
+
+        repository.setShouldSucceed(true)
+        controller!!.pause().resume()
+
+        assertEquals(PermissionIssue.FULL_SCREEN, controller!!.get().pendingPrompt)
+    }
+
     /** A rotation recreates the activity; it must not walk the user through Settings again. */
     @Test
     fun recreating_doesNotAskAgain() {
