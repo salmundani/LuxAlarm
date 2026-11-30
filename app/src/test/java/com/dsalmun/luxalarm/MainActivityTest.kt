@@ -17,10 +17,15 @@
 package com.dsalmun.luxalarm
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
 import kotlin.test.assertEquals
@@ -47,6 +52,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class MainActivityTest {
     @get:Rule val appContainer = AppContainerTestRule()
+    @get:Rule val compose = createEmptyComposeRule()
 
     private lateinit var application: Application
     private var controller: ActivityController<MainActivity>? = null
@@ -138,15 +144,15 @@ class MainActivityTest {
     fun withoutExactAlarmPermission_aRationaleLeadsToTheSystemSetting() {
         repository.setShouldSucceed(false)
 
-        val activity = create()
+        show()
 
-        assertEquals(PermissionIssue.EXACT_ALARMS, activity.pendingPrompt)
+        assertPromptShown(PermissionIssue.EXACT_ALARMS)
         assertNull(
             startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
             "Settings only opens once the user has read why",
         )
 
-        activity.continuePrompt()
+        compose.onNodeWithText("Continue").performClick()
 
         val intent =
             assertNotNull(
@@ -159,67 +165,60 @@ class MainActivityTest {
     @Test
     fun dismissingARationale_movesOnToTheNextPermission() {
         repository.setShouldSucceed(false)
-        val activity = create()
-        assertEquals(PermissionIssue.EXACT_ALARMS, activity.pendingPrompt)
+        show()
 
-        activity.dismissPrompt()
+        compose.onNodeWithText("Not now").performClick()
 
-        assertEquals(PermissionIssue.FULL_SCREEN, activity.pendingPrompt)
+        assertPromptShown(PermissionIssue.FULL_SCREEN)
         assertNull(startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
     }
 
     @Test
     fun aDismissedPermission_staysVisibleAsAnIssue() {
         repository.setShouldSucceed(false)
-        val activity = create()
+        show()
 
-        activity.dismissPrompt()
-        activity.dismissPrompt()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Not now").performClick()
 
-        assertNull(activity.pendingPrompt)
-        assertEquals(
-            listOf(PermissionIssue.EXACT_ALARMS, PermissionIssue.FULL_SCREEN),
-            activity.permissionIssues,
-            "The alarm list shows a banner for each",
-        )
+        assertNoPrompt()
+        compose.onNodeWithText(PermissionIssue.EXACT_ALARMS.banner).assertIsDisplayed()
+        compose.onNodeWithText(PermissionIssue.FULL_SCREEN.banner).assertIsDisplayed()
     }
 
     /** Granted from Settings behind the app's back: asking for it would make no sense. */
     @Test
     fun aPermissionGrantedWhileItsRationaleIsOpen_movesOnToTheNext() {
         repository.setShouldSucceed(false)
-        create()
-        controller!!.start().resume()
-        assertEquals(PermissionIssue.EXACT_ALARMS, controller!!.get().pendingPrompt)
+        show()
+        assertPromptShown(PermissionIssue.EXACT_ALARMS)
 
         repository.setShouldSucceed(true)
         controller!!.pause().resume()
 
-        assertEquals(PermissionIssue.FULL_SCREEN, controller!!.get().pendingPrompt)
+        assertPromptShown(PermissionIssue.FULL_SCREEN)
     }
 
     /** A rotation recreates the activity; it must not walk the user through Settings again. */
     @Test
     fun recreating_doesNotAskAgain() {
-        val activity = create()
-        activity.dismissPrompt()
-        controller!!.start().resume()
+        show()
+        compose.onNodeWithText("Not now").performClick()
         drainStartedActivities()
 
         controller!!.recreate()
 
-        assertNull(controller!!.get().pendingPrompt)
+        assertNoPrompt()
         assertNull(nextStartedActivity(), "Nothing may be launched on recreation")
     }
 
     @Test
     fun recreating_keepsTheRationaleOnScreen() {
-        create()
-        controller!!.start().resume()
+        show()
 
         controller!!.recreate()
 
-        assertEquals(PermissionIssue.FULL_SCREEN, controller!!.get().pendingPrompt)
+        assertPromptShown(PermissionIssue.FULL_SCREEN)
     }
 
     @Test
@@ -231,44 +230,47 @@ class MainActivityTest {
 
     @Test
     fun whenTheUserReturnsHavingGrantedExactAlarms_alarmsAreRearmed() {
-        val activity = openExactAlarmSettings()
+        val settings = openExactAlarmSettings()
         repository.setShouldSucceed(true)
 
-        activity.onExactAlarmPermissionResult()
-        shadowOf(Looper.getMainLooper()).idle()
+        returnFrom(settings)
 
         assertEquals(1, repository.scheduleNextAlarmCallCount)
     }
 
     @Test
     fun whenTheUserReturnsStillDenied_nothingIsRearmed() {
-        val activity = openExactAlarmSettings()
+        val settings = openExactAlarmSettings()
 
-        activity.onExactAlarmPermissionResult()
-        shadowOf(Looper.getMainLooper()).idle()
+        returnFrom(settings)
 
         assertEquals(0, repository.scheduleNextAlarmCallCount, "Nothing can be armed yet")
     }
 
     /** Denied on launch, so the rationale sends the user to the setting they return from. */
-    private fun openExactAlarmSettings(): MainActivity {
+    private fun openExactAlarmSettings(): Intent {
         repository.setShouldSucceed(false)
-        val activity = create()
-        activity.continuePrompt()
-        assertNotNull(
+        show()
+        compose.onNodeWithText("Continue").performClick()
+        return assertNotNull(
             startedIntentFor(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
             "Precondition: the user was sent to the exact-alarm setting",
         )
-        return activity
+    }
+
+    /** The setting reports no result of its own, so the app has to look again. */
+    private fun returnFrom(settings: Intent) {
+        shadowOf(controller!!.get()).receiveResult(settings, Activity.RESULT_CANCELED, null)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     /** Robolectric reports the permission as unheld, so only the "ask" branch is reachable. */
     @Test
     fun withoutFullScreenIntentPermission_aRationaleLeadsToTheSystemSetting() {
-        val activity = create()
-        assertEquals(PermissionIssue.FULL_SCREEN, activity.pendingPrompt)
+        show()
+        assertPromptShown(PermissionIssue.FULL_SCREEN)
 
-        activity.continuePrompt()
+        compose.onNodeWithText("Continue").performClick()
 
         val intent =
             assertNotNull(
@@ -276,6 +278,22 @@ class MainActivityTest {
                 "The full-screen-intent setting must be opened",
             )
         assertEquals("package:${application.packageName}", intent.data?.toString())
+    }
+
+    private fun assertPromptShown(issue: PermissionIssue) {
+        compose.onNodeWithText(issue.title).assertIsDisplayed()
+        PermissionIssue.entries
+            .filter { it != issue }
+            .forEach { compose.onNodeWithText(it.title).assertDoesNotExist() }
+    }
+
+    private fun assertNoPrompt() {
+        compose.onNodeWithText("Continue").assertDoesNotExist()
+    }
+
+    /** Created, resumed and on screen, so the compose rule can see and click the dialog. */
+    private fun show() {
+        controller = Robolectric.buildActivity(MainActivity::class.java).setup()
     }
 
     private fun create(): MainActivity {

@@ -27,7 +27,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -41,13 +40,9 @@ class MainActivity : ComponentActivity() {
         const val KEY_PROMPT_QUEUE = "permission_prompt_queue"
     }
 
-    @VisibleForTesting
-    internal var permissionIssues by mutableStateOf(emptyList<PermissionIssue>())
-        private set
+    private var permissionIssues by mutableStateOf(emptyList<PermissionIssue>())
 
-    @VisibleForTesting
-    internal var pendingPrompt by mutableStateOf<PermissionIssue?>(null)
-        private set
+    private var pendingPrompt by mutableStateOf<PermissionIssue?>(null)
 
     private val promptQueue = ArrayDeque<PermissionIssue>()
 
@@ -70,8 +65,7 @@ class MainActivity : ComponentActivity() {
         }
 
     /** Granting the permission does not re-arm the alarms its revocation cancelled. */
-    @VisibleForTesting
-    internal fun onExactAlarmPermissionResult() {
+    private fun onExactAlarmPermissionResult() {
         refreshPermissionIssues()
         if (AppContainer.repository.canScheduleExactAlarms()) {
             lifecycleScope.launch { AppContainer.repository.scheduleNextAlarm() }
@@ -165,15 +159,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @VisibleForTesting
-    internal fun continuePrompt() {
+    private fun continuePrompt() {
         val issue = pendingPrompt ?: return
         pendingPrompt = null
         fixPermission(issue)
     }
 
-    @VisibleForTesting
-    internal fun dismissPrompt() {
+    private fun dismissPrompt() {
         pendingPrompt = null
         showNextPrompt()
     }

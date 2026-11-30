@@ -33,7 +33,8 @@ class AppContainer : Application() {
         lateinit var settingsManager: SettingsManager
 
         /** Backs the receivers' `goAsync()` work and the alarm list's ringtone-title lookups. */
-        @VisibleForTesting var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+            @VisibleForTesting set
     }
 
     override fun onCreate() {

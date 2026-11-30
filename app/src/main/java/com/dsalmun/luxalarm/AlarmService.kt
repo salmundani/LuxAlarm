@@ -67,7 +67,7 @@ class AlarmService : Service() {
         const val ALARM_NOTIFICATION_ID = 1001
 
         /** prepareAsync never times out, and a stalled provider would otherwise never fall back. */
-        @VisibleForTesting internal const val PREPARE_TIMEOUT_MS = 20_000L
+        private const val PREPARE_TIMEOUT_MS = 20_000L
 
         /** Read from receivers' IO coroutines, so writes on the main thread must be visible. */
         @Volatile

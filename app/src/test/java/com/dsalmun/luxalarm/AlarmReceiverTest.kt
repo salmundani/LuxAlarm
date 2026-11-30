@@ -22,6 +22,7 @@ import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
+import com.dsalmun.luxalarm.testing.ShadowRecordingPowerManager
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -41,7 +42,7 @@ import org.robolectric.annotation.Config
  * `AlarmRepository.scheduleNextAlarm` writes: a key drifting on one side alone silently defaults.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowRecordingPowerManager::class])
 class AlarmReceiverTest {
     private companion object {
         const val RINGTONE = "content://media/internal/audio/media/42"
@@ -63,7 +64,11 @@ class AlarmReceiverTest {
     @After
     fun tearDown() {
         AlarmStartWakeLock.release()
+        ShadowRecordingPowerManager.reset()
     }
+
+    private val startWakeLockIsHeld
+        get() = ShadowRecordingPowerManager.isHeld("LuxAlarm:starting")
 
     /** AlarmManager's wake lock ends with the broadcast, before the service has even started. */
     @Test
@@ -71,7 +76,7 @@ class AlarmReceiverTest {
         sendAlarmBroadcast(alarmIntent())
         runAsyncWorkToCompletion()
 
-        assertTrue(AlarmStartWakeLock.isHeld)
+        assertTrue(startWakeLockIsHeld)
     }
 
     @Test
@@ -80,7 +85,7 @@ class AlarmReceiverTest {
 
         sendAlarmBroadcast(alarmIntent())
 
-        assertFalse(AlarmStartWakeLock.isHeld)
+        assertFalse(startWakeLockIsHeld)
     }
 
     @Test

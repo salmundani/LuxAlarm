@@ -34,6 +34,7 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.dsalmun.luxalarm.testing.AppContainerTestRule
+import com.dsalmun.luxalarm.testing.ShadowRecordingPowerManager
 import java.io.IOException
 import java.time.Duration
 import kotlin.test.assertEquals
@@ -59,7 +60,7 @@ import org.robolectric.shadows.util.DataSource
 
 /** Above all the teardown: a ringing alarm that cannot be stopped is this app's worst failure. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowRecordingPowerManager::class])
 class AlarmServiceTest {
     private companion object {
         const val ALARM_ID = 7
@@ -69,6 +70,9 @@ class AlarmServiceTest {
         const val BROKEN_RINGTONE = "content://media/internal/audio/media/does-not-exist"
 
         const val STOP_START_ID = 1
+
+        /** Duplicated rather than read off the service, so the test pins the user-facing wait. */
+        const val PREPARE_TIMEOUT_MS = 20_000L
     }
 
     @get:Rule val appContainer = AppContainerTestRule()
@@ -115,7 +119,11 @@ class AlarmServiceTest {
         controller?.destroy()
         ShadowMediaPlayer.setCreateListener(null)
         AlarmStartWakeLock.release()
+        ShadowRecordingPowerManager.reset()
     }
+
+    private val startWakeLockIsHeld
+        get() = ShadowRecordingPowerManager.isHeld("LuxAlarm:starting")
 
     @Test
     fun start_createsTheAlarmChannelThatBypassesDoNotDisturb() {
@@ -300,7 +308,7 @@ class AlarmServiceTest {
         controller = Robolectric.buildService(AlarmService::class.java, intent).create()
         controller!!.startCommand(0, 0)
 
-        assertTrue(AlarmStartWakeLock.isHeld, "Nothing keeps the CPU awake while preparing")
+        assertTrue(startWakeLockIsHeld, "Nothing keeps the CPU awake while preparing")
     }
 
     /** Once playing, the player's own wake lock takes over; holding ours would only drain. */
@@ -309,7 +317,7 @@ class AlarmServiceTest {
         start(ringtoneUri = CUSTOM_RINGTONE)
 
         assertTrue(createdPlayers.single().isPlaying)
-        assertFalse(AlarmStartWakeLock.isHeld)
+        assertFalse(startWakeLockIsHeld)
     }
 
     @Test
@@ -325,7 +333,7 @@ class AlarmServiceTest {
 
         stop()
 
-        assertFalse(AlarmStartWakeLock.isHeld)
+        assertFalse(startWakeLockIsHeld)
     }
 
     @Test
@@ -333,7 +341,7 @@ class AlarmServiceTest {
         neverFinishPreparing(CUSTOM_RINGTONE)
 
         startPreparing(ringtoneUri = CUSTOM_RINGTONE)
-        advanceBy(AlarmService.PREPARE_TIMEOUT_MS)
+        advanceBy(PREPARE_TIMEOUT_MS)
 
         val playing = createdPlayers.single { it.isPlaying }
         assertEquals(defaultUri, shadowOf(playing).sourceUri)
@@ -346,12 +354,12 @@ class AlarmServiceTest {
         neverFinishPreparing(defaultUri.toString())
 
         startPreparing(ringtoneUri = CUSTOM_RINGTONE)
-        advanceBy(AlarmService.PREPARE_TIMEOUT_MS)
+        advanceBy(PREPARE_TIMEOUT_MS)
         advanceBy(15_000)
-        assertTrue(AlarmStartWakeLock.isHeld, "The default ringtone is still being tried")
+        assertTrue(startWakeLockIsHeld, "The default ringtone is still being tried")
 
         advanceBy(5_000)
-        assertFalse(AlarmStartWakeLock.isHeld, "Nothing is left to try")
+        assertFalse(startWakeLockIsHeld, "Nothing is left to try")
     }
 
     /** The receiver took the lock; a failure before preparing must not leave it to time out. */
@@ -362,7 +370,7 @@ class AlarmServiceTest {
 
         start(ringtoneUri = CUSTOM_RINGTONE)
 
-        assertFalse(AlarmStartWakeLock.isHeld)
+        assertFalse(startWakeLockIsHeld)
     }
 
     /** A new alarm can reach the instance that is still shutting down after the last dismissal. */
